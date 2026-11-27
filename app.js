@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.15";
+const APP_VERSION = "3.16";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -36,7 +36,10 @@ const STORAGE_KEYS = {
   pinchHint: "ibsi-pinch-hint-v1",
   tips: "ibsi-tips-v1",
   theme: "ibsi-theme-v1",
-  live: "ibsi-live-v1"
+  live: "ibsi-live-v1",
+  groups: "ibsi-groups-v1",
+  device: "ibsi-device-v1",
+  myName: "ibsi-my-name-v1"
 };
 
 const SHARP_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -193,7 +196,10 @@ const elements = {
   liveBarAction: document.querySelector("#liveBarAction"),
   liveBarStop: document.querySelector("#liveBarStop"),
   viewerLiveChip: document.querySelector("#viewerLiveChip"),
-  viewerLiveChipText: document.querySelector("#viewerLiveChipText")
+  viewerLiveChipText: document.querySelector("#viewerLiveChipText"),
+  groupsView: document.querySelector("#groupsView"),
+  groupsBody: document.querySelector("#groupsBody"),
+  groupsTabBadge: document.querySelector("#groupsTabBadge")
 };
 
 // ---------- Tono y notas de cada alabanza dentro de un listado ----------
@@ -468,7 +474,7 @@ function liveLink(code) {
 
 function saveLiveSession() {
   try {
-    if (!liveSession) {
+    if (!liveSession || liveSession.kind === "group") {
       localStorage.removeItem(STORAGE_KEYS.live);
       return;
     }
@@ -616,7 +622,7 @@ function scheduleLiveReconnect(session) {
 }
 
 function reconnectLiveIfNeeded() {
-  if (!liveSession || liveSession.ended) return;
+  if (!liveSession || liveSession.ended || liveSession.kind === "group") return;
   const ws = liveSession.ws;
   if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
     liveSession.retries = 0;
@@ -703,6 +709,7 @@ function buildLiveState() {
     shift: currentShift(number),
     title: currentHymn.title,
     note: list?.notes?.[number] || "",
+    listId: viewerContext.source === "group" ? viewerContext.listId : "",
     list: list && list.hymns.length
       ? {
           name: displayListName(list),
@@ -717,9 +724,14 @@ function liveBroadcast(immediate = false) {
   if (liveSession?.role !== "director") return;
   clearTimeout(liveBroadcastTimer);
   const send = () => {
-    const ws = liveSession?.ws;
     const state = buildLiveState();
-    if (!state || !ws || ws.readyState !== WebSocket.OPEN) return; // se envía al reconectar
+    if (!state || !liveSession) return;
+    if (liveSession.kind === "group") {
+      if (groupSend(liveSession.group, { type: "live:state", state }, { quiet: true })) liveSession.lastSent = state;
+      return;
+    }
+    const ws = liveSession.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return; // se envía al reconectar
     ws.send(JSON.stringify({ type: "state", state }));
     liveSession.lastSent = state;
   };
@@ -731,7 +743,19 @@ function stopLive({ silent = false } = {}) {
   const session = liveSession;
   if (!session) return;
   session.ended = true;
-  if (session.role === "director" && session.ws?.readyState === WebSocket.OPEN) {
+  if (session.kind === "group") {
+    const conn = groupConns.get(session.group);
+    if (session.role === "director") {
+      if (conn) {
+        conn.stopRequested = true;
+        conn.directing = false;
+      }
+      groupSend(session.group, { type: "live:stop" }, { quiet: true });
+    } else {
+      // Deja de seguir solo esta vez: si el director vuelve a dirigir, se une otra vez.
+      groupUnfollowed[session.group] = getGroup(session.group)?.live?.startedAt || 0;
+    }
+  } else if (session.role === "director" && session.ws?.readyState === WebSocket.OPEN) {
     session.ws.send(JSON.stringify({ type: "end" }));
   }
   teardownLive(session);
@@ -754,12 +778,19 @@ function teardownLive(session) {
   if (liveSession === session) liveSession = null;
   saveLiveSession();
   if (viewerContext.source === "live") {
-    viewerContext = { source: "catalog", listId: null };
+    // En un grupo, cada quien se queda en el listado del director para seguir a su ritmo.
+    const listId = session.state?.listId;
+    const groupList = session.kind === "group" && listId ? groupListById(session.group, listId) : null;
+    viewerContext = groupList && currentHymn && groupList.items.some((item) => item.n === currentHymn.number)
+      ? { source: "group", listId, group: session.group }
+      : { source: "catalog", listId: null };
+    updateTransposeDisplay();
     updateSetlistNavigation();
     updateViewerNote();
   }
   closeSheet();
   renderLiveUi();
+  if (session.kind === "group") renderGroups();
 }
 
 function liveStatusText() {
@@ -782,9 +813,10 @@ function renderLiveUi() {
   elements.viewerLiveChip.classList.toggle("offline", active && session.status !== "online");
   if (active) {
     // Versión corta para la esquina del visor: "29KE · 3 👥" o "29KE".
+    const chipName = session.kind === "group" ? (session.role === "director" ? "Dirigiendo" : "En vivo") : session.code;
     elements.viewerLiveChipText.textContent = session.status !== "online"
-      ? `${session.code} · …`
-      : session.role === "director" ? `${session.code} · ${session.listeners}` : session.code;
+      ? `${chipName} · …`
+      : session.role === "director" ? `${chipName} · ${session.listeners}` : chipName;
     elements.viewerLiveChip.title = liveStatusText();
   }
   if (active) {
@@ -842,6 +874,7 @@ function openLiveMenu() {
       : director
         ? `${liveSession.listeners} músico${liveSession.listeners === 1 ? "" : "s"} conectado${liveSession.listeners === 1 ? "" : "s"}.`
         : liveSession.state?.title ? `El director está en: ${liveSession.state.title}.` : "Esperando al director.";
+    const groupSession = liveSession.kind === "group";
     body.appendChild(note);
     if (director) {
       body.append(
@@ -854,7 +887,10 @@ function openLiveMenu() {
     } else {
       body.append(
         sheetAction("Volver a la del director", () => { closeSheet(); showLiveNow(); }),
-        sheetAction("Salir de la sesión", () => { closeSheet(); confirmStopLive(); }, { danger: true })
+        sheetAction(groupSession ? "Dejar de seguir al director" : "Salir de la sesión", () => { closeSheet(); confirmStopLive(); }, {
+          danger: true,
+          hint: groupSession ? "Te quedas en esta alabanza y la mueves tú." : ""
+        })
       );
     }
   });
@@ -863,8 +899,8 @@ function openLiveMenu() {
 function confirmStopLive() {
   if (!liveSession) return;
   const question = liveSession.role === "director"
-    ? "¿Terminar la sesión en vivo? Los músicos dejarán de seguirte."
-    : "¿Salir de la sesión en vivo?";
+    ? "¿Terminar la dirección? Cada músico se quedará en la alabanza donde va."
+    : liveSession.kind === "group" ? "¿Dejar de seguir al director? Te quedas en esta alabanza." : "¿Salir de la sesión en vivo?";
   if (confirm(question)) stopLive();
 }
 
@@ -879,6 +915,10 @@ function showLiveNow() {
 }
 
 function openLiveInvite() {
+  if (liveSession?.kind === "group") {
+    openGroupInvite(liveSession.group);
+    return;
+  }
   if (liveSession?.role !== "director") return;
   const { code } = liveSession;
   const link = liveLink(code);
@@ -957,7 +997,1441 @@ function liveCodeFromHash() {
   return match[1].toUpperCase();
 }
 
-init();
+
+// ---------- Ordenar arrastrando (listados personales y de grupo) ----------
+
+const GRIP_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
+let dragState = null;
+let pendingGroupRender = false;
+
+function dragHandleHtml(position) {
+  return `<span class="position drag-handle" role="button" aria-label="Mantén y arrastra para mover la alabanza ${position}">${GRIP_SVG}<b>${position}</b></span>`;
+}
+
+function enableDragSort(container, onMove) {
+  container.querySelectorAll(".drag-handle").forEach((handle) => {
+    handle.addEventListener("pointerdown", (event) => beginDrag(event, container, handle, onMove));
+  });
+}
+
+function beginDrag(event, container, handle, onMove) {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  const rows = [...container.querySelectorAll(":scope > .setlist-row")];
+  const row = handle.closest(".setlist-row");
+  const from = rows.indexOf(row);
+  if (from < 0 || rows.length < 2) return;
+  event.preventDefault();
+  try { handle.setPointerCapture(event.pointerId); } catch { /* sin captura */ }
+
+  const gap = parseFloat(getComputedStyle(container).rowGap) || 8;
+  const tops = rows.map((item) => item.getBoundingClientRect().top + window.scrollY);
+  const heights = rows.map((item) => item.offsetHeight);
+  const shift = heights[from] + gap;
+  const startY = event.clientY + window.scrollY;
+  let lastClientY = event.clientY;
+  let to = from;
+  row.classList.add("dragging");
+  container.classList.add("sorting");
+  dragState = { pointerId: event.pointerId };
+  if (navigator.vibrate) navigator.vibrate(15);
+
+  const update = () => {
+    const dy = lastClientY + window.scrollY - startY;
+    row.style.transform = `translateY(${dy}px)`;
+    const center = tops[from] + heights[from] / 2 + dy;
+    to = from;
+    for (let i = 0; i < from; i += 1) {
+      if (center < tops[i] + heights[i] / 2) { to = i; break; }
+    }
+    if (to === from) {
+      for (let i = rows.length - 1; i > from; i -= 1) {
+        if (center > tops[i] + heights[i] / 2) { to = i; break; }
+      }
+    }
+    rows.forEach((other, i) => {
+      if (other === row) return;
+      let offset = 0;
+      if (from < to && i > from && i <= to) offset = -shift;
+      if (to < from && i >= to && i < from) offset = shift;
+      other.style.transform = offset ? `translateY(${offset}px)` : "";
+    });
+  };
+
+  // Si se arrastra cerca del borde de la pantalla, la página se mueve sola.
+  const scroller = setInterval(() => {
+    const edge = 80;
+    if (lastClientY < edge) window.scrollBy(0, -14);
+    else if (lastClientY > window.innerHeight - edge - 60) window.scrollBy(0, 14);
+    else return;
+    update();
+  }, 16);
+
+  const move = (e) => {
+    if (e.pointerId !== event.pointerId) return;
+    lastClientY = e.clientY;
+    update();
+  };
+  const end = (e) => {
+    if (e.pointerId !== event.pointerId) return;
+    clearInterval(scroller);
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", end);
+    handle.removeEventListener("pointercancel", end);
+    rows.forEach((item) => { item.style.transform = ""; });
+    row.classList.remove("dragging");
+    container.classList.remove("sorting");
+    dragState = null;
+    if (to !== from) onMove(from, to);
+    if (pendingGroupRender) {
+      pendingGroupRender = false;
+      renderGroups();
+    }
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
+}
+
+function moveInArray(array, from, to) {
+  const copy = [...array];
+  const [item] = copy.splice(from, 1);
+  copy.splice(to, 0, item);
+  return copy;
+}
+
+// Selector de tono reutilizable (listados de grupo).
+function openKeyPicker({ hymn, current, scopeText, onPick }) {
+  openSheet(`Tono · ${hymn.title}`, (body) => {
+    const intro = document.createElement("p");
+    intro.className = "sheet-note";
+    intro.textContent = `Original: ${hymn.originalKey}. ${scopeText}`;
+    const grid = document.createElement("div");
+    grid.className = "key-grid";
+    for (let shift = -5; shift <= 6; shift += 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `key-choice${shift === current ? " active" : ""}${shift === 0 ? " original" : ""}`;
+      button.innerHTML = `<strong>${escapeHtml(hymnKeyLabel(hymn, shift))}</strong><small>${shift === 0 ? "original" : formatTransposeAmount(shift)}</small>`;
+      button.addEventListener("click", () => {
+        closeSheet();
+        onPick(shift);
+      });
+      grid.appendChild(button);
+    }
+    body.append(intro, grid);
+  });
+}
+
+function sheetField(labelText, input) {
+  const label = document.createElement("label");
+  label.className = "field";
+  const span = document.createElement("span");
+  span.textContent = labelText;
+  label.append(span, input);
+  return label;
+}
+
+function makeInput(type, { value = "", maxLength = 0, placeholder = "" } = {}) {
+  const input = document.createElement(type === "textarea" ? "textarea" : "input");
+  if (type !== "textarea") input.type = type;
+  else input.rows = 2;
+  input.value = value;
+  if (maxLength) input.maxLength = maxLength;
+  if (placeholder) input.placeholder = placeholder;
+  return input;
+}
+
+function sheetButtons(...buttons) {
+  const box = document.createElement("div");
+  box.className = "sheet-buttons";
+  buttons.forEach(([label, className, onClick]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener("click", onClick);
+    box.appendChild(button);
+  });
+  return box;
+}
+
+// ---------- Grupos ----------
+
+const MAX_LOCAL_GROUPS = 8;
+let groupsState = loadGroupsState();
+const groupConns = new Map();
+let groupScreen = { code: null, listId: null, tab: "lists" };
+const groupUnfollowed = {};
+
+function loadGroupsState() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.groups) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((group) => group && /^[A-Z0-9]{6}$/.test(group.code))
+      .slice(0, MAX_LOCAL_GROUPS)
+      .map((group) => ({
+        code: group.code,
+        name: String(group.name || "Grupo"),
+        me: group.me || null,
+        members: Array.isArray(group.members) ? group.members.map((m) => ({ ...m, online: false })) : [],
+        lists: Array.isArray(group.lists) ? group.lists : [],
+        live: null
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function persistGroups() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.groups, JSON.stringify(
+      groupsState.map(({ code, name, me, members, lists }) => ({ code, name, me, members, lists }))
+    ));
+  } catch { /* sin almacenamiento */ }
+}
+
+function deviceSecret() {
+  let secret = "";
+  try { secret = localStorage.getItem(STORAGE_KEYS.device) || ""; } catch { /* nada */ }
+  if (!/^[A-Za-z0-9_-]{20,80}$/.test(secret)) {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    secret = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    try { localStorage.setItem(STORAGE_KEYS.device, secret); } catch { /* nada */ }
+  }
+  return secret;
+}
+
+function savedMyName() {
+  try { return localStorage.getItem(STORAGE_KEYS.myName) || ""; } catch { return ""; }
+}
+
+function rememberMyName(name) {
+  try { localStorage.setItem(STORAGE_KEYS.myName, name); } catch { /* nada */ }
+}
+
+function getGroup(code) {
+  return groupsState.find((group) => group.code === code) || null;
+}
+
+function upsertGroup(code, fields) {
+  let group = getGroup(code);
+  if (!group) {
+    group = { code, name: "Grupo", me: null, members: [], lists: [], live: null };
+    groupsState.push(group);
+  }
+  Object.assign(group, fields);
+  return group;
+}
+
+function isAdminOf(group) {
+  return group?.me?.role === "admin";
+}
+
+function groupListById(code, listId) {
+  return getGroup(code)?.lists.find((list) => list.id === listId) || null;
+}
+
+function groupItemShift(item) {
+  return Number.isInteger(item?.k) ? item.k : 0;
+}
+
+// El listado del grupo con la misma forma que un listado personal (para el visor).
+function groupViewerList(code, listId) {
+  const list = groupListById(code, listId);
+  if (!list) return null;
+  const available = new Set(hymns.map((hymn) => hymn.number));
+  const items = list.items.filter((item) => available.has(item.n));
+  return {
+    id: list.id,
+    name: list.name,
+    date: list.date,
+    time: list.time,
+    group: code,
+    hymns: items.map((item) => item.n),
+    keys: Object.fromEntries(items.map((item) => [item.n, groupItemShift(item)])),
+    notes: Object.fromEntries(items.filter((item) => item.o).map((item) => [item.n, item.o]))
+  };
+}
+
+function groupIsOnline(code) {
+  return groupConns.get(code)?.status === "online";
+}
+
+function directingGroup(code) {
+  return liveSession?.kind === "group" && liveSession.group === code && liveSession.role === "director";
+}
+
+function followingGroup(code) {
+  return liveSession?.kind === "group" && liveSession.group === code && liveSession.role === "follower";
+}
+
+// --- Conexión con el servidor ---
+
+function connectAllGroups() {
+  groupsState.forEach((group) => connectGroup(group.code));
+}
+
+function connectGroup(code, { joinName = "" } = {}) {
+  let conn = groupConns.get(code);
+  if (!conn) {
+    conn = { code, ws: null, status: "connecting", retries: 0, directing: false };
+    groupConns.set(code, conn);
+  }
+  if (joinName) conn.joinName = joinName;
+  conn.closed = false;
+  clearTimeout(conn.retryTimer);
+  clearInterval(conn.pingTimer);
+  if (conn.ws) {
+    try { conn.ws.close(); } catch { /* ya cerrada */ }
+  }
+
+  let ws;
+  try {
+    ws = new WebSocket(`${LIVE_WS_BASE}/groups/${code}/ws`);
+  } catch {
+    scheduleGroupReconnect(conn);
+    return conn;
+  }
+  conn.ws = ws;
+  conn.status = "connecting";
+
+  ws.addEventListener("open", () => {
+    if (conn.ws !== ws) return;
+    ws.send(JSON.stringify({ type: "auth", secret: deviceSecret(), name: conn.joinName || "" }));
+    conn.pingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+    }, 25000);
+  });
+
+  ws.addEventListener("message", (event) => {
+    if (conn.ws !== ws || event.data === "pong") return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    handleGroupMessage(conn, message);
+  });
+
+  ws.addEventListener("close", (event) => {
+    if (conn.ws !== ws) return;
+    clearInterval(conn.pingTimer);
+    conn.status = "offline";
+    if (conn.closed) return;
+    if (event.code === 4004) {
+      removeGroupLocally(code, "Ese grupo ya no existe.");
+      return;
+    }
+    if (event.code === 4003) {
+      removeGroupLocally(code, conn.joinName ? "No se pudo entrar al grupo." : "Ya no eres parte de ese grupo.");
+      return;
+    }
+    if (liveSession?.kind === "group" && liveSession.group === code) {
+      liveSession.status = "offline";
+      renderLiveUi();
+    }
+    renderGroups();
+    scheduleGroupReconnect(conn);
+  });
+  renderGroups();
+  return conn;
+}
+
+function scheduleGroupReconnect(conn) {
+  const delay = Math.min(20000, 1000 * 2 ** conn.retries);
+  conn.retries += 1;
+  clearTimeout(conn.retryTimer);
+  conn.retryTimer = setTimeout(() => {
+    if (groupConns.get(conn.code) === conn && !conn.closed) connectGroup(conn.code);
+  }, delay);
+}
+
+function reconnectGroupsIfNeeded() {
+  groupConns.forEach((conn, code) => {
+    const ws = conn.ws;
+    if (!conn.closed && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
+      conn.retries = 0;
+      connectGroup(code);
+    }
+  });
+}
+
+function disconnectGroup(code) {
+  const conn = groupConns.get(code);
+  if (!conn) return;
+  conn.closed = true;
+  clearTimeout(conn.retryTimer);
+  clearInterval(conn.pingTimer);
+  try { conn.ws?.close(1000); } catch { /* ya cerrada */ }
+  groupConns.delete(code);
+}
+
+function groupSend(code, message, { quiet = false } = {}) {
+  const conn = groupConns.get(code);
+  if (conn?.status === "online" && conn.ws?.readyState === WebSocket.OPEN) {
+    conn.ws.send(JSON.stringify(message));
+    return true;
+  }
+  if (!quiet) showToast("Sin conexión con el grupo. Revisa tu internet e intenta de nuevo.");
+  return false;
+}
+
+function removeGroupLocally(code, message) {
+  disconnectGroup(code);
+  if (liveSession?.kind === "group" && liveSession.group === code) endLiveLocally("");
+  groupsState = groupsState.filter((group) => group.code !== code);
+  persistGroups();
+  if (groupScreen.code === code) groupScreen = { code: null, listId: null, tab: "lists" };
+  if (viewerContext.source === "group" && viewerContext.group === code) {
+    viewerContext = { source: "catalog", listId: null };
+    updateSetlistNavigation();
+    updateViewerNote();
+  }
+  renderGroups();
+  if (message) showToast(message);
+}
+
+function handleGroupMessage(conn, message) {
+  const code = conn.code;
+  const group = getGroup(code);
+  switch (message.type) {
+    case "snapshot": {
+      const updated = upsertGroup(code, {
+        name: message.group.name,
+        me: message.me,
+        members: message.members,
+        lists: message.lists,
+        live: message.live
+      });
+      conn.status = "online";
+      conn.retries = 0;
+      const wasJoining = Boolean(conn.joinName);
+      conn.joinName = "";
+      persistGroups();
+      if (wasJoining) {
+        groupScreen = { code, listId: null, tab: "lists" };
+        showToast(`Ya estás en el grupo “${updated.name}”.`);
+      }
+      renderGroups();
+      refreshGroupViewer();
+      syncGroupLive(code);
+      return;
+    }
+    case "members":
+      if (!group) return;
+      group.members = message.members;
+      persistGroups();
+      if (liveSession?.kind === "group" && liveSession.group === code) {
+        liveSession.listeners = groupListeners(group);
+        renderLiveUi();
+      }
+      renderGroups();
+      return;
+    case "group":
+      if (!group) return;
+      group.name = message.group.name;
+      persistGroups();
+      renderGroups();
+      return;
+    case "list": {
+      if (!group) return;
+      const index = group.lists.findIndex((list) => list.id === message.list.id);
+      if (index >= 0) group.lists[index] = message.list;
+      else group.lists.push(message.list);
+      persistGroups();
+      renderGroups();
+      refreshGroupViewer(message.list.id);
+      return;
+    }
+    case "list-created":
+      if (conn.pendingOpen && conn.pendingOpen === message.ref) {
+        conn.pendingOpen = null;
+        groupScreen = { code, listId: message.id, tab: "lists" };
+        renderGroups();
+        window.scrollTo({ top: 0 });
+      }
+      return;
+    case "list-deleted":
+      if (!group) return;
+      group.lists = group.lists.filter((list) => list.id !== message.id);
+      persistGroups();
+      if (groupScreen.code === code && groupScreen.listId === message.id) groupScreen.listId = null;
+      if (viewerContext.source === "group" && viewerContext.listId === message.id) {
+        viewerContext = { source: "catalog", listId: null };
+        updateSetlistNavigation();
+        updateViewerNote();
+      }
+      renderGroups();
+      return;
+    case "live":
+      if (!group) return;
+      group.live = message.live;
+      syncGroupLive(code);
+      return;
+    case "live-state":
+      if (!group?.live) return;
+      group.live.state = message.state;
+      syncGroupLive(code);
+      return;
+    case "live-ended":
+      if (!group) return;
+      group.live = null;
+      syncGroupLive(code);
+      return;
+    case "removed":
+      removeGroupLocally(code, "El administrador te quitó del grupo.");
+      return;
+    case "left":
+      removeGroupLocally(code, "Saliste del grupo.");
+      return;
+    case "group-deleted":
+      removeGroupLocally(code, "El administrador eliminó el grupo.");
+      return;
+    case "error":
+      if (message.message) showToast(message.message);
+      return;
+    default:
+  }
+}
+
+function groupListeners(group) {
+  const directorId = group.live?.directorId || group.me?.id;
+  return (group.members || []).filter((member) => member.online && member.id !== directorId).length;
+}
+
+// Une al músico con lo que el director está mostrando (o termina, si el director salió).
+function syncGroupLive(code) {
+  const group = getGroup(code);
+  if (!group) return;
+  const live = group.live;
+  const conn = groupConns.get(code);
+  const mine = liveSession?.kind === "group" && liveSession.group === code;
+
+  if (!live) {
+    if (mine) {
+      const wasDirector = liveSession.role === "director";
+      const stoppedByMe = conn?.stopRequested;
+      endLiveLocally(wasDirector
+        ? (stoppedByMe ? "" : "Se cortó la dirección. Toca “Dirigir” para volver a dirigir.")
+        : "El director terminó. Sigue a tu ritmo desde donde ibas.");
+    }
+    if (conn) {
+      conn.directing = false;
+      conn.stopRequested = false;
+    }
+    renderGroups();
+    return;
+  }
+
+  if (live.directorId === group.me?.id) {
+    // Solo dirige el teléfono que tocó "Dirigir".
+    if (conn?.directing) {
+      if (!mine) {
+        if (liveSession) stopLive({ silent: true });
+        liveSession = groupLiveSession(code, "director");
+        liveSession.listeners = groupListeners(group);
+        renderLiveUi();
+        liveBroadcast(true);
+      } else {
+        liveSession.status = "online";
+        liveSession.listeners = groupListeners(group);
+        renderLiveUi();
+      }
+    }
+    renderGroups();
+    return;
+  }
+
+  if (groupUnfollowed[code] === live.startedAt) {
+    renderGroups();
+    return;
+  }
+  if (!mine || liveSession.role !== "follower") {
+    if (liveSession) stopLive({ silent: true });
+    liveSession = groupLiveSession(code, "follower");
+  }
+  liveSession.status = "online";
+  liveSession.listeners = groupListeners(group);
+  if (live.state) applyLiveState(live.state);
+  else renderLiveUi();
+  renderGroups();
+}
+
+function groupLiveSession(code, role) {
+  return {
+    kind: "group",
+    group: code,
+    role,
+    code: getGroup(code)?.name || "Grupo",
+    status: "online",
+    listeners: 0,
+    state: null,
+    localKeys: {},
+    ended: false
+  };
+}
+
+function startGroupDirecting(code, listId = null) {
+  const group = getGroup(code);
+  if (!isAdminOf(group)) {
+    showToast("Solo el administrador del grupo puede dirigir.");
+    return;
+  }
+  const conn = groupConns.get(code);
+  if (!directingGroup(code)) {
+    if (!groupSend(code, { type: "live:start" })) return;
+    conn.directing = true;
+    conn.stopRequested = false;
+    if (liveSession && !(liveSession.kind === "group" && liveSession.group === code)) stopLive({ silent: true });
+    showToast("Estás dirigiendo: lo que abras les aparecerá a todos.");
+  }
+  if (listId) {
+    const list = groupViewerList(code, listId);
+    if (list?.hymns.length) openViewer(list.hymns[0], { source: "group", listId, group: code });
+  }
+}
+
+function followGroupAgain(code) {
+  delete groupUnfollowed[code];
+  syncGroupLive(code);
+}
+
+// Si cambia el listado que se está viendo (otro cambió el tono u ordenó), se actualiza el visor.
+function refreshGroupViewer(listId) {
+  if (elements.viewer.classList.contains("hidden") || !currentHymn) return;
+  if (viewerContext.source !== "group" || (listId && viewerContext.listId !== listId)) return;
+  const before = elements.currentKey.textContent;
+  updateTransposeDisplay();
+  if (before !== elements.currentKey.textContent) renderTransposedSheet();
+  updateSetlistNavigation();
+  updateViewerNote();
+  liveBroadcast();
+}
+
+// --- Cambios en los listados del grupo ---
+
+function setGroupKey(code, listId, number, shift) {
+  const list = groupListById(code, listId);
+  const item = list?.items.find((entry) => entry.n === number);
+  if (!item) return;
+  if (!groupSend(code, { type: "list:key", id: listId, n: number, shift })) return;
+  item.k = shift;
+  persistGroups();
+  renderGroups();
+  refreshGroupViewer(listId);
+}
+
+function reorderGroupList(code, listId, from, to) {
+  const list = groupListById(code, listId);
+  if (!list) return;
+  const items = moveInArray(list.items, from, to);
+  if (!groupSend(code, { type: "list:order", id: listId, order: items.map((item) => item.n) })) {
+    renderGroups();
+    return;
+  }
+  list.items = items;
+  persistGroups();
+  renderGroups();
+  refreshGroupViewer(listId);
+}
+
+function addToGroupList(code, listId, number) {
+  const list = groupListById(code, listId);
+  if (!list || list.items.some((item) => item.n === number)) return;
+  if (number >= CUSTOM_HYMN_START) {
+    showToast("Esa alabanza está solo en tu teléfono. Publícala para todos antes de agregarla al grupo.");
+    return;
+  }
+  if (!groupSend(code, { type: "list:add", id: listId, n: number })) return;
+  list.items.push({ n: number });
+  renderGroups();
+}
+
+// --- Pantallas ---
+
+const GROUP_ICON_USERS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2c3 .1 5.5 2 5.5 5"/></svg>';
+const GROUP_ICON_LIVE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>';
+const ICON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>';
+const ICON_MORE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>';
+const ICON_KEBAB = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></svg>';
+
+function initials(name) {
+  return String(name || "?").trim().split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase() || "?";
+}
+
+function updateGroupsTabBadge() {
+  const anyLive = groupsState.some((group) => group.live);
+  elements.groupsTabBadge.classList.toggle("hidden", !anyLive);
+}
+
+function renderGroups() {
+  updateGroupsTabBadge();
+  if (dragState) {
+    pendingGroupRender = true;
+    return;
+  }
+  const body = elements.groupsBody;
+  const oldSearch = body.querySelector("#groupSearchInput");
+  const keep = oldSearch ? { value: oldSearch.value, focused: document.activeElement === oldSearch } : null;
+
+  let group = groupScreen.code ? getGroup(groupScreen.code) : null;
+  if (groupScreen.code && !group) groupScreen = { code: null, listId: null, tab: "lists" };
+  if (group && groupScreen.listId && !groupListById(group.code, groupScreen.listId)) groupScreen.listId = null;
+
+  if (!group) body.innerHTML = groupsHomeHtml();
+  else if (groupScreen.listId) body.innerHTML = groupListHtml(group, groupListById(group.code, groupScreen.listId));
+  else body.innerHTML = groupDetailHtml(group);
+
+  const items = body.querySelector("#groupSetlistItems");
+  if (items && group) {
+    enableDragSort(items, (from, to) => reorderGroupList(group.code, groupScreen.listId, from, to));
+  }
+  const search = body.querySelector("#groupSearchInput");
+  if (search) {
+    search.addEventListener("input", renderGroupSearch);
+    if (keep) {
+      search.value = keep.value;
+      renderGroupSearch();
+      if (keep.focused) search.focus();
+    }
+  }
+}
+
+function groupsHomeHtml() {
+  const cards = groupsState.map((group) => {
+    const online = (group.members || []).filter((m) => m.online).length;
+    const count = (group.members || []).length;
+    const role = isAdminOf(group) ? "Administrador" : "Músico";
+    const live = group.live
+      ? `<span class="group-live-tag">● ${directingGroup(group.code) ? "Estás dirigiendo" : "En vivo ahora"}</span>`
+      : "";
+    return `
+      <button type="button" class="saved-list-card group-card" data-action="open-group" data-code="${group.code}">
+        <span class="date-tile group-tile" aria-hidden="true"><strong>${escapeHtml(initials(group.name))}</strong></span>
+        <span class="saved-list-copy">
+          <strong>${escapeHtml(group.name)}</strong>
+          <small class="list-when-label">${role} · ${count} miembro${count === 1 ? "" : "s"}${groupIsOnline(group.code) ? ` · ${online} en línea` : " · sin conexión"}</small>
+          ${live}
+        </span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </button>`;
+  }).join("");
+
+  return `
+    <div class="list-manager-heading">
+      <div>
+        <h2>Grupos</h2>
+        <p>Listados compartidos con tus músicos, siempre al día.</p>
+      </div>
+    </div>
+    ${groupsState.length
+      ? `<div class="saved-lists-grid">${cards}</div>`
+      : `<div class="no-lists-state">
+          <div class="no-lists-icon group-empty-icon">${GROUP_ICON_USERS}</div>
+          <h3>Tu ministerio en un solo lugar</h3>
+          <p>En un grupo todos ven los mismos listados, en el mismo orden y tono. El administrador puede dirigir y a todos se les abre la misma alabanza.</p>
+        </div>`}
+    <div class="group-home-actions">
+      <button type="button" class="primary" data-action="create-group">Crear grupo</button>
+      <button type="button" class="secondary-dark" data-action="join-group">Unirme a un grupo</button>
+    </div>`;
+}
+
+function groupLiveBoxHtml(group) {
+  const admin = isAdminOf(group);
+  const online = groupIsOnline(group.code);
+  if (admin) {
+    if (directingGroup(group.code)) {
+      const listeners = groupListeners(group);
+      return `
+        <section class="live-card is-live">
+          <span class="live-card-icon" aria-hidden="true">${GROUP_ICON_LIVE}</span>
+          <div class="live-card-copy">
+            <h3>Estás dirigiendo</h3>
+            <p>${listeners} músico${listeners === 1 ? "" : "s"} conectado${listeners === 1 ? "" : "s"}. Lo que abras les aparece a todos.</p>
+          </div>
+          <div class="live-card-actions">
+            <button type="button" class="primary compact" data-action="group-show-current">Ver alabanza</button>
+            <button type="button" class="secondary-dark compact" data-action="group-stop-live">Terminar</button>
+          </div>
+        </section>`;
+    }
+    return `
+      <section class="live-card">
+        <span class="live-card-icon" aria-hidden="true">${GROUP_ICON_LIVE}</span>
+        <div class="live-card-copy">
+          <h3>Dirigir al grupo</h3>
+          <p>Al tocar “Dirigir”, a todos los del grupo se les abrirá lo que tú tengas en pantalla.</p>
+        </div>
+        <div class="live-card-actions">
+          <button type="button" class="primary compact" data-action="group-start-live" ${online ? "" : "disabled"}>Dirigir</button>
+        </div>
+      </section>`;
+  }
+  if (group.live) {
+    const following = followingGroup(group.code);
+    const title = group.live.state?.title;
+    return `
+      <section class="live-card is-live">
+        <span class="live-card-icon" aria-hidden="true">${GROUP_ICON_LIVE}</span>
+        <div class="live-card-copy">
+          <h3>El director está dirigiendo</h3>
+          <p>${title ? `Ahora: ${escapeHtml(title)}.` : "Esperando la primera alabanza."} ${following ? "Se te abre sola." : "Dejaste de seguirlo."}</p>
+        </div>
+        <div class="live-card-actions">
+          ${following
+            ? `<button type="button" class="primary compact" data-action="group-show-current">Ver alabanza</button>
+               <button type="button" class="secondary-dark compact" data-action="group-unfollow">Dejar de seguir</button>`
+            : `<button type="button" class="primary compact" data-action="group-follow">Seguir al director</button>`}
+        </div>
+      </section>`;
+  }
+  return `<p class="group-hint">Cuando el administrador toque “Dirigir”, la alabanza se abrirá sola en tu teléfono.</p>`;
+}
+
+function groupListCardHtml(list) {
+  const time = list.time ? formatTime12(list.time) : "";
+  const count = `${list.items.length} alabanza${list.items.length === 1 ? "" : "s"}`;
+  const titles = list.items
+    .map((item) => hymns.find((hymn) => hymn.number === item.n)?.title)
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(" · ");
+  const past = isPastList(list);
+  return `
+    <button type="button" class="saved-list-card${past ? " past" : ""}" data-action="open-group-list" data-id="${escapeHtml(list.id)}">
+      ${listCardTile(list)}
+      <span class="saved-list-copy">
+        <strong>${escapeHtml(list.name)}</strong>
+        <small class="list-when-label">${escapeHtml([time, count].filter(Boolean).join(" · "))}</small>
+        ${titles ? `<span class="saved-list-preview">${escapeHtml(titles)}</span>` : ""}
+      </span>
+      <span class="chevron" aria-hidden="true">›</span>
+    </button>`;
+}
+
+function sortGroupLists(lists) {
+  return [...lists].sort((a, b) => {
+    const keyA = `${a.date || "9999"} ${a.time || "99:99"}`;
+    const keyB = `${b.date || "9999"} ${b.time || "99:99"}`;
+    return keyA.localeCompare(keyB);
+  });
+}
+
+function groupListsPanelHtml(group) {
+  const admin = isAdminOf(group);
+  const upcoming = sortGroupLists(group.lists.filter((list) => !isPastList(list)));
+  const past = sortGroupLists(group.lists.filter((list) => isPastList(list))).reverse();
+  return `
+    ${admin ? `
+      <div class="group-actions">
+        <button type="button" class="primary" data-action="group-new-list">+ Nuevo listado</button>
+        ${savedLists.length ? '<button type="button" class="secondary-dark" data-action="group-copy-list">Copiar uno mío</button>' : ""}
+      </div>` : ""}
+    ${upcoming.length ? `<div class="saved-lists-grid">${upcoming.map(groupListCardHtml).join("")}</div>` : ""}
+    ${!group.lists.length ? `<p class="empty-state">${admin ? "Todavía no hay listados. Crea el primero y les llegará a todos." : "Todavía no hay listados. Cuando el administrador cree uno, aparecerá aquí."}</p>` : ""}
+    ${past.length ? `<h4 class="group-subheading">Pasados</h4><div class="saved-lists-grid">${past.map(groupListCardHtml).join("")}</div>` : ""}
+    <p class="group-hint">Los listados se borran solos un mes después de su fecha.</p>`;
+}
+
+function groupHistoryHtml(group) {
+  const uses = new Map();
+  group.lists.forEach((list) => {
+    list.items.forEach((item) => {
+      const entry = uses.get(item.n) || { n: item.n, lists: [] };
+      entry.lists.push(list);
+      uses.set(item.n, entry);
+    });
+  });
+  const rows = [...uses.values()]
+    .map((entry) => ({ ...entry, hymn: hymns.find((hymn) => hymn.number === entry.n) }))
+    .filter((entry) => entry.hymn)
+    .sort((a, b) => b.lists.length - a.lists.length || a.hymn.title.localeCompare(b.hymn.title));
+  const repeated = rows.filter((row) => row.lists.length > 1).length;
+
+  if (!rows.length) {
+    return '<p class="empty-state">Todavía no hay alabanzas en los listados de este mes.</p>';
+  }
+  return `
+    <p class="group-hint history-summary">${repeated
+      ? `<strong>${repeated} alabanza${repeated === 1 ? " se repitió" : "s se repitieron"}</strong> en los listados del último mes.`
+      : "Ninguna alabanza se ha repetido en el último mes."}</p>
+    <div class="history-list">
+      ${rows.map((row) => {
+        const dates = sortGroupLists(row.lists)
+          .map((list) => formatListWhen({ date: list.date }) || list.name)
+          .join(" · ");
+        const times = row.lists.length;
+        return `
+          <div class="history-row${times > 1 ? " repeated" : ""}">
+            <span class="history-copy">
+              <strong>${escapeHtml(row.hymn.title)}</strong>
+              <small>${escapeHtml(dates)}</small>
+            </span>
+            <span class="history-count">${times > 1 ? `Se repitió · ${times} veces` : "1 vez"}</span>
+          </div>`;
+      }).join("")}
+    </div>`;
+}
+
+function groupMembersHtml(group) {
+  const admin = isAdminOf(group);
+  const rows = (group.members || []).map((member) => {
+    const me = member.id === group.me?.id;
+    return `
+      <div class="member-row">
+        <span class="member-avatar">${escapeHtml(initials(member.name))}</span>
+        <span class="member-copy">
+          <strong>${escapeHtml(member.name)}${me ? " (tú)" : ""}</strong>
+          <small>${member.role === "admin" ? "Administrador" : "Músico"}</small>
+        </span>
+        <span class="online-dot${member.online ? " on" : ""}" title="${member.online ? "En línea" : "Desconectado"}"></span>
+        ${admin && !me ? `<button type="button" class="kebab" data-action="group-member-menu" data-id="${escapeHtml(member.id)}" aria-label="Opciones de ${escapeHtml(member.name)}">${ICON_KEBAB}</button>` : ""}
+      </div>`;
+  }).join("");
+  return `
+    <div class="members-list">${rows}</div>
+    <button type="button" class="share-button group-invite-button" data-action="group-invite">Invitar músicos</button>`;
+}
+
+function groupDetailHtml(group) {
+  const online = groupIsOnline(group.code);
+  const tab = groupScreen.tab;
+  const tabButton = (id, label) =>
+    `<button type="button" role="tab" data-action="group-tab" data-tab="${id}" class="${tab === id ? "active" : ""}" aria-selected="${tab === id}">${label}</button>`;
+  const panel = tab === "history" ? groupHistoryHtml(group) : tab === "members" ? groupMembersHtml(group) : groupListsPanelHtml(group);
+  const count = (group.members || []).length;
+  return `
+    <div class="list-detail-bar">
+      <button type="button" class="icon-round" data-action="groups-home" aria-label="Volver a los grupos">${ICON_BACK}</button>
+      <div class="list-detail-title">
+        <h3>${escapeHtml(group.name)}</h3>
+        <span class="list-detail-when">Código ${group.code} · ${count} miembro${count === 1 ? "" : "s"}${online ? "" : " · sin conexión"}</span>
+      </div>
+      <button type="button" class="icon-round" data-action="group-menu" aria-label="Opciones del grupo">${ICON_MORE}</button>
+    </div>
+    ${groupLiveBoxHtml(group)}
+    <div class="segmented list-filter" role="tablist" aria-label="Secciones del grupo">
+      ${tabButton("lists", "Listados")}
+      ${tabButton("history", "Historial")}
+      ${tabButton("members", "Miembros")}
+    </div>
+    ${panel}`;
+}
+
+function groupListHtml(group, list) {
+  const admin = isAdminOf(group);
+  const online = groupIsOnline(group.code);
+  const rows = list.items.map((item, index) => {
+    const hymn = hymns.find((entry) => entry.number === item.n);
+    if (!hymn) return "";
+    const shift = groupItemShift(item);
+    const key = hymnKeyLabel(hymn, shift);
+    return `
+      <article class="setlist-row${admin ? "" : " no-menu"}" data-n="${item.n}">
+        ${dragHandleHtml(index + 1)}
+        <button type="button" class="setlist-open" data-action="group-open-hymn" data-n="${item.n}">
+          <strong>${escapeHtml(hymn.title)}</strong>
+          <small>${escapeHtml([hymn.artist, `Alabanza ${hymn.number}`].filter(Boolean).join(" · "))}</small>
+          ${item.o ? `<span class="setlist-note">${escapeHtml(item.o)}</span>` : ""}
+        </button>
+        <button type="button" class="key-pill${shift !== 0 ? " changed" : ""}" data-action="group-key" data-n="${item.n}" aria-label="Tono ${escapeHtml(key)}. Cambiar tono">${escapeHtml(key)}</button>
+        ${admin ? `<button type="button" class="kebab" data-action="group-row-menu" data-n="${item.n}" aria-label="Opciones de ${escapeHtml(hymn.title)}">${ICON_KEBAB}</button>` : ""}
+      </article>`;
+  }).join("");
+
+  return `
+    <div class="list-detail-bar">
+      <button type="button" class="icon-round" data-action="group-back" aria-label="Volver al grupo">${ICON_BACK}</button>
+      <div class="list-detail-title">
+        <h3>${escapeHtml(list.name)}</h3>
+        <span class="list-detail-when">${escapeHtml(formatListWhen(list) || "Sin fecha")} · ${escapeHtml(group.name)}</span>
+      </div>
+      ${admin ? `<button type="button" class="icon-round" data-action="group-list-menu" aria-label="Opciones del listado">${ICON_MORE}</button>` : "<span></span>"}
+    </div>
+    ${list.note ? `<p class="list-general-note">${escapeHtml(list.note)}</p>` : ""}
+    <div class="list-hero-actions group-list-actions${admin ? "" : " single"}">
+      <button type="button" class="primary" data-action="group-play" ${list.items.length ? "" : "disabled"}>▶ Empezar</button>
+      ${admin ? `<button type="button" class="live-button" data-action="group-direct-list" ${online && list.items.length ? "" : "disabled"}>${directingGroup(group.code) ? "● Dirigiendo" : "Dirigir"}</button>` : ""}
+    </div>
+    <div class="setlist-heading">
+      <h4>Alabanzas <span class="count-pill">${list.items.length}</span></h4>
+      <p class="save-status">${online ? "Los cambios les llegan a todos." : "Sin conexión: no se pueden hacer cambios."}</p>
+    </div>
+    <div id="groupSetlistItems" class="setlist-items">${rows}</div>
+    ${list.items.length ? "" : '<p class="empty-state">Busca alabanzas aquí abajo para agregarlas.</p>'}
+      <div class="list-search add-card">
+        <h4>Agregar alabanzas</h4>
+        <label class="search-box">
+          <span class="sr-only">Buscar alabanza para agregar</span>
+          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="groupSearchInput" type="search" placeholder="Número, nombre o artista" autocomplete="off">
+        </label>
+        <div id="groupSearchResults" class="list-search-results hidden" aria-live="polite"></div>
+      </div>
+    ${admin ? "" : '<p class="group-hint">Puedes agregar alabanzas, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul. Solo el administrador quita alabanzas.</p>'}`;
+}
+
+function renderGroupSearch() {
+  const input = elements.groupsBody.querySelector("#groupSearchInput");
+  const box = elements.groupsBody.querySelector("#groupSearchResults");
+  const list = groupListById(groupScreen.code, groupScreen.listId);
+  if (!input || !box || !list) return;
+  const query = normalize(input.value.trim());
+  if (!query) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  const matches = hymns.filter((hymn) =>
+    !hymn.custom && (
+      String(hymn.number).startsWith(query) ||
+      normalize(hymn.title).includes(query) ||
+      normalize(hymn.artist || "").includes(query)
+    )
+  ).slice(0, 8);
+  box.classList.remove("hidden");
+  if (!matches.length) {
+    box.innerHTML = '<p class="list-search-empty">No se encontraron alabanzas.</p>';
+    return;
+  }
+  box.innerHTML = matches.map((hymn) => {
+    const added = list.items.some((item) => item.n === hymn.number);
+    return `
+      <button type="button" class="list-search-row${added ? " added" : ""}" data-action="group-add-hymn" data-n="${hymn.number}" ${added ? "disabled" : ""}>
+        <span class="hymn-number">${hymn.number}</span>
+        <span class="list-search-copy">
+          <strong>${escapeHtml(hymn.title)}</strong>
+          ${hymn.artist ? `<small>${escapeHtml(hymn.artist)}</small>` : ""}
+        </span>
+        <span class="list-search-add">${added ? "✓ En el listado" : "+ Agregar"}</span>
+      </button>`;
+  }).join("");
+}
+
+// --- Acciones (un solo manejador para toda la pantalla de grupos) ---
+
+function onGroupsClick(event) {
+  const target = event.target.closest("[data-action]");
+  if (!target || !elements.groupsBody.contains(target)) return;
+  const action = target.dataset.action;
+  const code = target.dataset.code || groupScreen.code;
+  const group = getGroup(code);
+  const n = Number(target.dataset.n);
+
+  switch (action) {
+    case "create-group": return openCreateGroupSheet();
+    case "join-group": return openJoinGroupSheet();
+    case "open-group":
+      groupScreen = { code, listId: null, tab: "lists" };
+      renderGroups();
+      window.scrollTo({ top: 0 });
+      return;
+    case "groups-home":
+      groupScreen = { code: null, listId: null, tab: "lists" };
+      renderGroups();
+      return;
+    case "group-tab":
+      groupScreen.tab = target.dataset.tab;
+      renderGroups();
+      return;
+    case "group-menu": return openGroupMenu(group);
+    case "group-invite": return openGroupInvite(code);
+    case "group-start-live": return startGroupDirecting(code);
+    case "group-stop-live":
+      if (confirm("¿Terminar la dirección? Cada músico se quedará en la alabanza donde va.")) stopLive();
+      return;
+    case "group-show-current": return showGroupCurrent(group);
+    case "group-unfollow":
+      if (followingGroup(code)) stopLive();
+      renderGroups();
+      return;
+    case "group-follow": return followGroupAgain(code);
+    case "group-new-list": return openGroupListForm(group, null);
+    case "group-copy-list": return openCopyListSheet(group);
+    case "open-group-list":
+      groupScreen.listId = target.dataset.id;
+      renderGroups();
+      window.scrollTo({ top: 0 });
+      return;
+    case "group-back":
+      groupScreen.listId = null;
+      renderGroups();
+      return;
+    case "group-list-menu": return openGroupListMenu(group, groupListById(code, groupScreen.listId));
+    case "group-play": {
+      const list = groupViewerList(code, groupScreen.listId);
+      if (list?.hymns.length) openViewer(list.hymns[0], { source: "group", listId: list.id, group: code });
+      return;
+    }
+    case "group-direct-list": return startGroupDirecting(code, groupScreen.listId);
+    case "group-open-hymn":
+      openViewer(n, { source: "group", listId: groupScreen.listId, group: code });
+      return;
+    case "group-key": return openGroupKeySheet(group, groupScreen.listId, n);
+    case "group-row-menu": return openGroupRowMenu(group, groupScreen.listId, n);
+    case "group-add-hymn":
+      addToGroupList(code, groupScreen.listId, n);
+      return;
+    case "group-member-menu": return openMemberMenu(group, target.dataset.id);
+    default:
+  }
+}
+
+function showGroupCurrent(group) {
+  if (!group) return;
+  if (directingGroup(group.code)) {
+    const state = buildLiveState() || group.live?.state;
+    if (currentHymn) return;
+    if (state?.hymn) openViewer(state.hymn, state.listId ? { source: "group", listId: state.listId, group: group.code } : undefined);
+    else showToast("Abre un listado o una alabanza para empezar a dirigir.");
+    return;
+  }
+  if (followingGroup(group.code)) showLiveNow();
+}
+
+function openGroupKeySheet(group, listId, number) {
+  const list = groupListById(group.code, listId);
+  const item = list?.items.find((entry) => entry.n === number);
+  const hymn = hymns.find((entry) => entry.number === number);
+  if (!item || !hymn) return;
+  openKeyPicker({
+    hymn,
+    current: groupItemShift(item),
+    scopeText: "El cambio les llega a todos los del grupo.",
+    onPick: (shift) => setGroupKey(group.code, listId, number, shift)
+  });
+}
+
+function openGroupRowMenu(group, listId, number) {
+  const list = groupListById(group.code, listId);
+  const item = list?.items.find((entry) => entry.n === number);
+  const hymn = hymns.find((entry) => entry.number === number);
+  if (!item || !hymn) return;
+  openSheet(hymn.title, (body) => {
+    body.append(
+      sheetAction("Ver alabanza", () => { closeSheet(); openViewer(number, { source: "group", listId, group: group.code }); }),
+      sheetAction(`Cambiar tono (${hymnKeyLabel(hymn, groupItemShift(item))})`, () => openGroupKeySheet(group, listId, number)),
+      sheetAction(item.o ? "Editar nota" : "Agregar nota", () => openGroupNoteSheet(group, listId, number), {
+        hint: item.o || "Ej.: entra solo el piano, coro 2 veces"
+      }),
+      sheetAction("Quitar del listado", () => {
+        closeSheet();
+        if (groupSend(group.code, { type: "list:remove", id: listId, n: number })) {
+          list.items = list.items.filter((entry) => entry.n !== number);
+          renderGroups();
+        }
+      }, { danger: true })
+    );
+  });
+}
+
+function openGroupNoteSheet(group, listId, number) {
+  const list = groupListById(group.code, listId);
+  const item = list?.items.find((entry) => entry.n === number);
+  const hymn = hymns.find((entry) => entry.number === number);
+  if (!item || !hymn) return;
+  openSheet(`Nota · ${hymn.title}`, (body) => {
+    const textarea = makeInput("textarea", { value: item.o || "", maxLength: 200, placeholder: "Ej.: Empieza solo el piano. Repetir el coro al final." });
+    textarea.className = "sheet-textarea";
+    textarea.rows = 3;
+    const save = (text) => {
+      if (!groupSend(group.code, { type: "list:note", id: listId, n: number, text })) return;
+      if (text) item.o = text;
+      else delete item.o;
+      closeSheet();
+      renderGroups();
+    };
+    body.append(textarea, sheetButtons(
+      ["Guardar nota", "primary", () => save(textarea.value.trim().slice(0, 200))],
+      ...(item.o ? [["Borrar nota", "danger", () => save("")]] : [])
+    ));
+  });
+}
+
+function openGroupListMenu(group, list) {
+  if (!group || !list) return;
+  openSheet(list.name, (body) => {
+    body.append(
+      sheetAction("Editar datos del servicio", () => openGroupListForm(group, list), { hint: "Nombre, fecha, hora y nota" }),
+      sheetAction(directingGroup(group.code) ? "Dirigir este listado (ya estás dirigiendo)" : "Dirigir este listado", () => {
+        closeSheet();
+        startGroupDirecting(group.code, list.id);
+      }),
+      sheetAction("Eliminar listado", () => {
+        closeSheet();
+        if (!confirm(`¿Eliminar “${list.name}” para todos los del grupo?`)) return;
+        groupSend(group.code, { type: "list:delete", id: list.id });
+      }, { danger: true })
+    );
+  });
+}
+
+function openGroupListForm(group, list) {
+  if (!group) return;
+  const isNew = !list;
+  openSheet(isNew ? "Nuevo listado del grupo" : "Datos del servicio", (body) => {
+    const date = makeInput("date", { value: list?.date ?? todayIso() });
+    const time = makeInput("time", { value: list?.time || "" });
+    time.step = 900;
+    const autoName = (value) => autoListName({ date: value });
+    const name = makeInput("text", { value: list?.name || autoName(date.value), maxLength: 80, placeholder: "Alabanzas Domingo" });
+    let nameTouched = !isNew && list.name !== autoName(list.date);
+    name.addEventListener("input", () => { nameTouched = Boolean(name.value.trim()); });
+    date.addEventListener("change", () => { if (!nameTouched) name.value = autoName(date.value); });
+    const note = makeInput("textarea", { value: list?.note || "", maxLength: 300, placeholder: "Ej.: Ensayo a las 8:30. Santa Cena al final." });
+    const when = document.createElement("div");
+    when.className = "list-when";
+    when.append(sheetField("Fecha", date), sheetField("Hora", time));
+    body.append(
+      when,
+      sheetField("Nombre", name),
+      sheetField("Nota general (opcional)", note),
+      sheetButtons([isNew ? "Crear listado" : "Guardar", "primary", () => {
+        const fields = {
+          name: name.value.trim() || autoName(date.value),
+          date: validIsoDate(date.value),
+          time: validTime(time.value),
+          note: note.value.trim().slice(0, 300)
+        };
+        if (isNew) {
+          const ref = Math.random().toString(36).slice(2, 10);
+          if (!groupSend(group.code, { type: "list:create", ref, list: { ...fields, items: [] } })) return;
+          groupConns.get(group.code).pendingOpen = ref;
+        } else if (!groupSend(group.code, { type: "list:update", id: list.id, fields })) {
+          return;
+        }
+        closeSheet();
+      }])
+    );
+  });
+}
+
+function openCopyListSheet(group) {
+  openSheet("Copiar uno de mis listados al grupo", (body) => {
+    const note = document.createElement("p");
+    note.className = "sheet-note";
+    note.textContent = "Se copia con sus tonos y notas. Les llegará a todos los del grupo.";
+    body.appendChild(note);
+    sortedListsForDisplay().forEach((list) => {
+      body.appendChild(sheetAction(displayListName(list), () => {
+        const shared = list.hymns.filter((number) => number < CUSTOM_HYMN_START);
+        const skipped = list.hymns.length - shared.length;
+        const ref = Math.random().toString(36).slice(2, 10);
+        const payload = {
+          name: displayListName(list),
+          date: list.date || "",
+          time: list.time || "",
+          note: list.note || "",
+          items: shared.map((number) => ({
+            n: number,
+            k: listShift(list, number),
+            ...(list.notes?.[number] ? { o: list.notes[number] } : {})
+          }))
+        };
+        if (!groupSend(group.code, { type: "list:create", ref, list: payload })) return;
+        groupConns.get(group.code).pendingOpen = ref;
+        closeSheet();
+        showToast(skipped
+          ? `Listado copiado. ${skipped} alabanza${skipped === 1 ? "" : "s"} solo de tu teléfono no se copiaron.`
+          : "Listado copiado al grupo.");
+      }, { hint: [formatListWhen(list), `${list.hymns.length} alabanzas`].filter(Boolean).join(" · ") }));
+    });
+  });
+}
+
+function openGroupMenu(group) {
+  if (!group) return;
+  const admin = isAdminOf(group);
+  openSheet(group.name, (body) => {
+    body.append(
+      sheetAction("Invitar músicos", () => openGroupInvite(group.code), { hint: `Código ${group.code}` }),
+      sheetAction("Cambiar mi nombre", () => openRenameSheet("Tu nombre en el grupo", group.me?.name || savedMyName(), 40, (value) => {
+        if (groupSend(group.code, { type: "member:rename", name: value })) rememberMyName(value);
+      }))
+    );
+    if (admin) {
+      body.append(
+        sheetAction("Cambiar el nombre del grupo", () => openRenameSheet("Nombre del grupo", group.name, 60, (value) => {
+          groupSend(group.code, { type: "group:rename", name: value });
+        })),
+        sheetAction("Eliminar el grupo", () => {
+          closeSheet();
+          if (!confirm(`¿Eliminar el grupo “${group.name}”? Se borrarán sus listados para todos.`)) return;
+          if (!confirm("Esto no se puede deshacer. ¿Eliminar de verdad?")) return;
+          groupSend(group.code, { type: "group:delete" });
+        }, { danger: true })
+      );
+    } else {
+      body.appendChild(sheetAction("Salir del grupo", () => {
+        closeSheet();
+        if (confirm(`¿Salir del grupo “${group.name}”?`)) groupSend(group.code, { type: "group:leave" });
+      }, { danger: true }));
+    }
+  });
+}
+
+function openMemberMenu(group, memberId) {
+  const member = group?.members.find((entry) => entry.id === memberId);
+  if (!member) return;
+  openSheet(member.name, (body) => {
+    body.appendChild(sheetAction("Quitar del grupo", () => {
+      closeSheet();
+      if (confirm(`¿Quitar a ${member.name} del grupo?`)) groupSend(group.code, { type: "member:remove", memberId });
+    }, { danger: true }));
+  });
+}
+
+function openRenameSheet(title, value, maxLength, onSave) {
+  openSheet(title, (body) => {
+    const input = makeInput("text", { value, maxLength });
+    input.className = "sheet-text-input";
+    body.append(input, sheetButtons(["Guardar", "primary", () => {
+      const clean = input.value.trim();
+      if (!clean) return;
+      onSave(clean);
+      closeSheet();
+    }]));
+  });
+}
+
+function groupLink(code) {
+  return `${PUBLIC_URL}#grupo=${code}`;
+}
+
+function openGroupInvite(code) {
+  const group = getGroup(code);
+  if (!group) return;
+  const link = groupLink(code);
+  const message = `🎶 Únete al grupo “${group.name}” en el Himnario IBSI:\n${link}\n\nO en la app: Grupos → Unirme a un grupo → ${code}`;
+  openSheet("Invitar músicos", (body) => {
+    const codeBox = document.createElement("div");
+    codeBox.className = "live-code";
+    codeBox.innerHTML = `<small>Código del grupo</small><strong>${code}</strong><p>Que abran el Himnario → <b>Grupos</b> → <b>Unirme a un grupo</b>, o envíales el enlace.</p>`;
+    const whatsapp = document.createElement("a");
+    whatsapp.className = "primary";
+    whatsapp.href = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    whatsapp.target = "_blank";
+    whatsapp.rel = "noopener";
+    whatsapp.textContent = "Enviar por WhatsApp";
+    const buttons = sheetButtons(["Copiar enlace", "secondary-dark", async () => {
+      try {
+        await copyShareContent(link);
+        showToast("Enlace copiado.");
+      } catch {
+        showToast(link);
+      }
+    }]);
+    buttons.prepend(whatsapp);
+    body.append(codeBox, buttons);
+  });
+}
+
+function openCreateGroupSheet() {
+  openSheet("Crear grupo", (body) => {
+    const note = document.createElement("p");
+    note.className = "sheet-note";
+    note.textContent = "Tú serás el administrador: creas los listados, agregas o quitas alabanzas y eres el único que puede dirigir.";
+    const name = makeInput("text", { maxLength: 60, placeholder: "Ej.: Alabanza IBSI" });
+    const me = makeInput("text", { value: savedMyName(), maxLength: 40, placeholder: "Ej.: David" });
+    let busy = false;
+    body.append(note, sheetField("Nombre del grupo", name), sheetField("Tu nombre", me), sheetButtons(["Crear grupo", "primary", async () => {
+      if (busy) return;
+      const groupName = name.value.trim();
+      const myName = me.value.trim();
+      if (!groupName || !myName) {
+        showToast("Escribe el nombre del grupo y tu nombre.");
+        return;
+      }
+      busy = true;
+      try {
+        const response = await fetch(`${SHARED_API}/groups`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: groupName, memberName: myName, secret: deviceSecret() })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        rememberMyName(myName);
+        upsertGroup(data.code, { name: groupName, me: { role: "admin", name: myName } });
+        persistGroups();
+        groupScreen = { code: data.code, listId: null, tab: "lists" };
+        connectGroup(data.code);
+        closeSheet();
+        renderGroups();
+        openGroupInvite(data.code);
+      } catch (error) {
+        console.warn(error);
+        showToast("No se pudo crear el grupo. Revisa tu internet.");
+      } finally {
+        busy = false;
+      }
+    }]));
+  });
+}
+
+function openJoinGroupSheet(prefill = "") {
+  openSheet("Unirme a un grupo", (body) => {
+    const note = document.createElement("p");
+    note.className = "sheet-note";
+    note.textContent = "Escribe el código de 6 letras que te dio el administrador.";
+    const code = makeInput("text", { value: prefill, maxLength: 6, placeholder: "ABC123" });
+    code.className = "live-code-input";
+    code.setAttribute("autocapitalize", "characters");
+    code.setAttribute("autocomplete", "off");
+    code.addEventListener("input", () => { code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); });
+    const me = makeInput("text", { value: savedMyName(), maxLength: 40, placeholder: "Ej.: Ana" });
+    let busy = false;
+    body.append(note, code, sheetField("Tu nombre", me), sheetButtons(["Unirme", "primary", async () => {
+      if (busy) return;
+      const value = code.value.trim().toUpperCase();
+      const myName = me.value.trim();
+      if (value.length !== 6 || !myName) {
+        showToast("Escribe el código de 6 letras y tu nombre.");
+        return;
+      }
+      if (getGroup(value)?.me) {
+        closeSheet();
+        groupScreen = { code: value, listId: null, tab: "lists" };
+        renderGroups();
+        return;
+      }
+      busy = true;
+      try {
+        const response = await fetch(`${SHARED_API}/groups/${value}`, { cache: "no-store" });
+        if (response.status === 404) {
+          showToast("Ese código no existe. Revísalo con el administrador.");
+          return;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const info = await response.json();
+        rememberMyName(myName);
+        upsertGroup(value, { name: info.name });
+        connectGroup(value, { joinName: myName });
+        closeSheet();
+        showToast("Entrando al grupo…");
+      } catch (error) {
+        console.warn(error);
+        showToast("No se pudo conectar. Revisa tu internet.");
+      } finally {
+        busy = false;
+      }
+    }]));
+  });
+}
+
+function handleGroupHash() {
+  const match = window.location.hash.match(/^#grupo=([A-Za-z0-9]{6})$/);
+  if (!match) return false;
+  history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+  const code = match[1].toUpperCase();
+  switchView("groups");
+  if (getGroup(code)?.me) {
+    groupScreen = { code, listId: null, tab: "lists" };
+    renderGroups();
+  } else {
+    openJoinGroupSheet(code);
+  }
+  return true;
+}
 
 async function init() {
   persistLists();
@@ -988,6 +2462,10 @@ async function init() {
     if (liveCode) await joinLive(liveCode);
     else restoreLiveSession();
     renderLiveUi();
+
+    connectAllGroups();
+    renderGroups();
+    handleGroupHash();
 
     if (/^#migrar=/.test(window.location.hash)) await receiveMigration();
     showMoveBannerIfOldAddress();
@@ -1066,6 +2544,7 @@ function wireEvents() {
   });
   elements.liveBarStop.addEventListener("click", confirmStopLive);
   elements.viewerLiveChip.addEventListener("click", openLiveMenu);
+  elements.groupsBody.addEventListener("click", onGroupsClick);
   elements.actionSheetClose.addEventListener("click", closeSheet);
   elements.actionSheet.addEventListener("click", (event) => {
     // El mismo toque que abrió la hoja no debe cerrarla (algunos teléfonos repiten el clic).
@@ -1218,6 +2697,7 @@ function wireEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     reconnectLiveIfNeeded();
+    reconnectGroupsIfNeeded();
     if (hymns.length) refreshSharedSongsAndRender();
   });
   elements.deleteCustomHymnButton.addEventListener("click", deleteCustomHymn);
@@ -1299,6 +2779,7 @@ function wireEvents() {
   window.addEventListener("online", () => {
     updateConnectionState();
     reconnectLiveIfNeeded();
+    reconnectGroupsIfNeeded();
     if (hymns.length) refreshSharedSongsAndRender();
   });
   window.addEventListener("offline", updateConnectionState);
@@ -1512,7 +2993,7 @@ function renderActiveList() {
     const row = document.createElement("article");
     row.className = "setlist-row";
     row.innerHTML = `
-      <span class="position">${index + 1}</span>
+      ${dragHandleHtml(index + 1)}
       <button type="button" class="setlist-open" data-action="open">
         <strong>${escapeHtml(hymn.title)}</strong>
         <small>${escapeHtml([hymn.artist, hymn.custom ? "En este teléfono" : `Alabanza ${hymn.number}`].filter(Boolean).join(" · "))}</small>
@@ -1533,6 +3014,14 @@ function renderActiveList() {
   });
 
   elements.setlistItems.appendChild(fragment);
+  enableDragSort(elements.setlistItems, (from, to) => {
+    const list = getActiveList();
+    if (!list) return;
+    list.hymns = moveInArray(list.hymns, from, to);
+    list.updatedAt = Date.now();
+    persistLists();
+    renderListManager();
+  });
 }
 
 function renderActiveListNote(list) {
@@ -1663,6 +3152,13 @@ function openViewer(number, context = { source: "catalog", listId: null }) {
     resolvedContext = { source: "live", listId: "live" };
   }
 
+  if (context.source === "group") {
+    const groupList = groupListById(context.group, context.listId);
+    if (groupList?.items.some((item) => item.n === number)) {
+      resolvedContext = { source: "group", listId: groupList.id, group: context.group };
+    }
+  }
+
   viewerContext = resolvedContext;
   currentHymn = hymn;
 
@@ -1716,6 +3212,10 @@ function getViewerList() {
 
   if (viewerContext.source === "live") {
     return liveViewerList();
+  }
+
+  if (viewerContext.source === "group") {
+    return groupViewerList(viewerContext.group, viewerContext.listId);
   }
 
   return null;
@@ -1773,7 +3273,8 @@ function navigateSetlist(direction) {
   if (viewerContext.source === "live" && liveSession) liveSession.localKeys = {};
   openViewer(list.hymns[targetIndex], {
     source: viewerContext.source,
-    listId: list.id
+    listId: list.id,
+    group: viewerContext.group
   });
 }
 
@@ -1797,6 +3298,10 @@ function setTranspose(value) {
     persistLists();
   } else if (list && viewerContext.source === "shared") {
     list.keys = { ...(list.keys || {}), [number]: value };
+  } else if (list && viewerContext.source === "group") {
+    // En un grupo el tono es el mismo para todos.
+    setGroupKey(viewerContext.group, viewerContext.listId, number, value);
+    return;
   } else {
     transposeMap[String(number)] = value;
     saveTransposeMap();
@@ -3386,7 +4891,8 @@ function uniqueImportedListName(baseName) {
 }
 
 function switchView(view) {
-  const views = { catalog: elements.catalogView, setlist: elements.setlistView, settings: elements.settingsView };
+  const views = { catalog: elements.catalogView, setlist: elements.setlistView, groups: elements.groupsView, settings: elements.settingsView };
+  if (view === "groups") renderGroups();
   if (!views[view]) view = "catalog";
   Object.entries(views).forEach(([name, element]) => element.classList.toggle("active", name === view));
   elements.tabs.forEach((tab) => {
@@ -3769,9 +5275,12 @@ async function registerServiceWorker() {
       });
     });
 
+    // Solo se recarga al actualizar. La primera vez que se instala el modo sin conexión no hace falta,
+    // y recargar haría perder lo que abrió un enlace (unirse a un grupo, un listado compartido…).
+    const hadController = Boolean(navigator.serviceWorker.controller);
     let refreshing = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (refreshing) return;
+      if (!hadController || refreshing) return;
       refreshing = true;
       window.location.reload();
     });
@@ -3784,3 +5293,5 @@ function showUpdateAvailable(worker) {
   waitingServiceWorker = worker;
   elements.updateBanner.classList.remove("hidden");
 }
+
+init();

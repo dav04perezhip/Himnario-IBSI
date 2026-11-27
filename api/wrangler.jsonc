@@ -14,9 +14,15 @@
   ],
   // Modo director: una "sala" por código de sesión (WebSockets en vivo).
   "durable_objects": {
-    "bindings": [{ "name": "LIVE", "class_name": "LiveRoom" }]
+    "bindings": [
+      { "name": "LIVE", "class_name": "LiveRoom" },
+      { "name": "GROUPS", "class_name": "GroupRoom" }
+    ]
   },
-  "migrations": [{ "tag": "v1-live", "new_sqlite_classes": ["LiveRoom"] }],
+  "migrations": [
+    { "tag": "v1-live", "new_sqlite_classes": ["LiveRoom"] },
+    { "tag": "v2-groups", "new_sqlite_classes": ["GroupRoom"] }
+  ],
   "vars": {
     // Las alabanzas nuevas siguen la numeración del himnario (las originales son 1–214).
     "FIRST_NUMBER": "215",

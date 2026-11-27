@@ -18,10 +18,10 @@
   <meta name="twitter:title" content="Himnario IBSI">
   <meta name="twitter:description" content="Abre y guarda un listado compartido de alabanzas.">
 
-  <link rel="manifest" href="manifest.webmanifest?v=3.15">
+  <link rel="manifest" href="manifest.webmanifest?v=3.16">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="icon" href="assets/icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=3.15">
+  <link rel="stylesheet" href="styles.css?v=3.16">
   <script>
     // Tema elegido en Ajustes (se aplica antes de pintar para que no parpadee).
     try {
@@ -53,6 +53,7 @@
   <nav class="tabs" aria-label="Secciones principales">
     <button class="tab active" data-view="catalog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Alabanzas</span></button>
     <button class="tab" data-view="setlist" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg><span>Listados</span><span id="setlistCount" class="badge">0</span></button>
+    <button class="tab" data-view="groups" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2c3 .1 5.5 2 5.5 5"/></svg><span>Grupos</span><span id="groupsTabBadge" class="badge live-badge hidden" aria-label="En vivo">●</span></button>
     <button class="tab" data-view="settings" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Ajustes</span></button>
   </nav>
 
@@ -222,6 +223,10 @@
       </section>
     </section>
 
+    <section id="groupsView" class="view" aria-label="Grupos">
+      <div id="groupsBody"></div>
+    </section>
+
     <section id="settingsView" class="view" aria-labelledby="settingsTitle">
       <div class="section-heading">
         <div>
@@ -262,7 +267,7 @@
         <h3>Acerca de</h3>
         <div class="setting-row">
           <div>
-            <strong class="eyebrow-version">Versión 3.15</strong>
+            <strong class="eyebrow-version">Versión 3.16</strong>
             <p>Las actualizaciones se instalan solas al abrir la app con internet.</p>
           </div>
           <span id="connectionState" class="status-pill">Comprobando conexión…</span>
@@ -431,8 +436,8 @@ Majestad, adora a su majestad"></textarea>
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="chordpro.js?v=3.15" defer></script>
-  <script src="tips.js?v=3.15" defer></script>
-  <script src="app.js?v=3.15" defer></script>
+  <script src="chordpro.js?v=3.16" defer></script>
+  <script src="tips.js?v=3.16" defer></script>
+  <script src="app.js?v=3.16" defer></script>
 </body>
 </html>

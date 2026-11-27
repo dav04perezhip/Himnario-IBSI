@@ -1,15 +1,15 @@
-const CACHE_NAME = "himnario-ibsi-v3.15.0";
+const CACHE_NAME = "himnario-ibsi-v3.16.0";
 
 const PRECACHE_URLS = [
   "./",
   "index.html",
-  "styles.css?v=3.15",
-  "app.js?v=3.15",
-  "hymns.json?v=3.15",
-  "alabanzas.json?v=3.15",
-  "chordpro.js?v=3.15",
-  "tips.js?v=3.15",
-  "manifest.webmanifest?v=3.15",
+  "styles.css?v=3.16",
+  "app.js?v=3.16",
+  "hymns.json?v=3.16",
+  "alabanzas.json?v=3.16",
+  "chordpro.js?v=3.16",
+  "tips.js?v=3.16",
+  "manifest.webmanifest?v=3.16",
   "assets/icons/icon-192.png",
   "assets/icons/icon-512.png"
 ];

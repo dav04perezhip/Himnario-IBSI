@@ -13,6 +13,9 @@
 //   POST   /live              → empezar el modo director: devuelve { code, token }
 //   GET    /live/:code        → ¿existe la sesión? + estado actual
 //   GET    /live/:code/ws     → WebSocket (con ?token= es el director; sin él, músico que sigue)
+//   POST   /groups            → crear un grupo: devuelve { code } (quien lo crea es el administrador)
+//   GET    /groups/:code      → ¿existe el grupo? (nombre y número de miembros)
+//   GET    /groups/:code/ws   → WebSocket del grupo (listados, historial y dirección en vivo)
 //
 // GET /songs también devuelve `fixes`: las correcciones de las originales.
 //
@@ -40,6 +43,20 @@ export default {
       const liveMatch = /^\/live\/([A-Za-z0-9]{4,8})(\/ws)?$/.exec(path);
 
       if (request.method === "POST" && path === "/live") return createLive(env, cors);
+      if (request.method === "POST" && path === "/groups") return createGroup(request, env, cors);
+      const groupMatch = /^\/groups\/([A-Za-z0-9]{6})(\/ws)?$/.exec(path);
+      if (groupMatch) {
+        const code = groupMatch[1].toUpperCase();
+        const stub = env.GROUPS.get(env.GROUPS.idFromName(code));
+        if (groupMatch[2]) {
+          if (request.headers.get("Upgrade") !== "websocket") return json({ error: "Se esperaba WebSocket" }, 426, cors);
+          return stub.fetch(new Request("https://group/ws", request));
+        }
+        if (request.method === "GET") {
+          const response = await stub.fetch("https://group/info");
+          return json(await response.json(), response.status, cors);
+        }
+      }
       if (liveMatch) {
         const code = liveMatch[1].toUpperCase();
         const stub = env.LIVE.get(env.LIVE.idFromName(code));
@@ -270,6 +287,7 @@ function cleanLiveState(raw, previousSeq) {
     title: cleanText(raw?.title, 100),
     note: cleanText(raw?.note, 200),
     list: hymns.length ? { name: cleanText(raw.list.name, 80), hymns, keys } : null,
+    listId: cleanText(raw?.listId, 40),
     seq: previousSeq + 1,
     at: Date.now()
   };
@@ -387,5 +405,432 @@ export class LiveRoom extends DurableObject {
       try { socket.close(1000, "Sesión vencida"); } catch { /* ya cerrada */ }
     }
     await this.ctx.storage.deleteAll();
+  }
+}
+
+// ---------- Grupos (listados compartidos, historial y dirección solo del administrador) ----------
+//
+// Cada grupo es un Durable Object con nombre = su código de 6 letras. Todos los teléfonos del grupo
+// se conectan por WebSocket y se identifican con un secreto propio del teléfono (no hay cuentas).
+// El servidor decide los permisos: el administrador crea listados, quita alabanzas, pone notas y dirige;
+// todos pueden agregar alabanzas, ordenar y cambiar el tono.
+
+const GROUP_LIST_DAYS = 30;
+const MAX_GROUP_MEMBERS = 60;
+const MAX_GROUP_LISTS = 60;
+const MAX_LIST_ITEMS = 40;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function memberIdFor(secret) {
+  return (await sha256Hex(`ibsi-member:${secret}`)).slice(0, 24);
+}
+
+function validSecret(secret) {
+  return typeof secret === "string" && /^[A-Za-z0-9_-]{20,80}$/.test(secret);
+}
+
+async function readJson(request) {
+  try { return await request.json(); } catch { return null; }
+}
+
+async function createGroup(request, env, cors) {
+  const body = await readJson(request);
+  const name = cleanText(body?.name, 60).trim();
+  const memberName = cleanText(body?.memberName, 40).trim();
+  if (!name || !memberName) return json({ error: "Falta el nombre del grupo o tu nombre" }, 400, cors);
+  if (!validSecret(body?.secret)) return json({ error: "Datos no válidos" }, 400, cors);
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const code = randomCode(6);
+    const stub = env.GROUPS.get(env.GROUPS.idFromName(code));
+    const response = await stub.fetch("https://group/create", {
+      method: "POST",
+      body: JSON.stringify({ code, name, memberName, secret: body.secret })
+    });
+    if (response.status === 409) continue;
+    return json({ code, name }, 201, cors);
+  }
+  return json({ error: "No se pudo crear el grupo, intenta de nuevo" }, 503, cors);
+}
+
+function cleanItems(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const items = [];
+  for (const entry of raw) {
+    const n = cleanInt(entry?.n, 1, 99999, 0);
+    if (!n || seen.has(n)) continue;
+    seen.add(n);
+    const item = { n };
+    if (entry.k !== undefined && entry.k !== null) item.k = cleanInt(entry.k, -11, 11, 0);
+    const note = cleanText(entry.o, 200).trim();
+    if (note) item.o = note;
+    items.push(item);
+    if (items.length >= MAX_LIST_ITEMS) break;
+  }
+  return items;
+}
+
+function cleanListFields(raw) {
+  const fields = {};
+  if (raw?.name !== undefined) fields.name = cleanText(raw.name, 80).trim() || "Alabanzas";
+  if (raw?.date !== undefined) fields.date = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date)) ? String(raw.date) : "";
+  if (raw?.time !== undefined) fields.time = /^\d{2}:\d{2}$/.test(String(raw.time)) ? String(raw.time) : "";
+  if (raw?.note !== undefined) fields.note = cleanText(raw.note, 300);
+  return fields;
+}
+
+export class GroupRoom extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  async load() {
+    if (this.data) return this.data;
+    const stored = await this.ctx.storage.get(["meta", "members", "lists", "live"]);
+    this.data = {
+      meta: stored.get("meta") || null,
+      members: stored.get("members") || {},
+      lists: stored.get("lists") || {},
+      live: stored.get("live") || null
+    };
+    return this.data;
+  }
+
+  async save(...keys) {
+    const entries = {};
+    keys.forEach((key) => { entries[key] = this.data[key]; });
+    await this.ctx.storage.put(entries);
+  }
+
+  sockets() {
+    return this.ctx.getWebSockets().filter((ws) => ws.deserializeAttachment()?.id);
+  }
+
+  send(ws, message) {
+    try { ws.send(JSON.stringify(message)); } catch { /* conexión cerrada */ }
+  }
+
+  broadcast(message, except) {
+    const text = JSON.stringify(message);
+    for (const ws of this.sockets()) {
+      if (ws === except) continue;
+      try { ws.send(text); } catch { /* conexión cerrada */ }
+    }
+  }
+
+  memberList(except) {
+    const online = new Set(this.sockets().filter((ws) => ws !== except).map((ws) => ws.deserializeAttachment().id));
+    return Object.entries(this.data.members)
+      .map(([id, m]) => ({ id, name: m.name, role: m.role, joined: m.joined, online: online.has(id) }))
+      .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "admin" ? -1 : 1));
+  }
+
+  liveForClient() {
+    const live = this.data.live;
+    return live ? { startedAt: live.startedAt, directorId: live.directorId, state: live.state || null } : null;
+  }
+
+  snapshot(memberId) {
+    const { meta, members, lists } = this.data;
+    return {
+      type: "snapshot",
+      group: { code: meta.code, name: meta.name },
+      me: { id: memberId, role: members[memberId].role, name: members[memberId].name },
+      members: this.memberList(),
+      lists: Object.values(lists),
+      live: this.liveForClient()
+    };
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const data = await this.load();
+
+    if (url.pathname === "/create") {
+      if (data.meta) return new Response("en uso", { status: 409 });
+      const body = await request.json();
+      const now = Date.now();
+      const adminId = await memberIdFor(body.secret);
+      this.data = {
+        meta: { code: body.code, name: body.name, created: now, adminId },
+        members: { [adminId]: { name: body.memberName, role: "admin", joined: now } },
+        lists: {},
+        live: null
+      };
+      await this.save("meta", "members", "lists", "live");
+      await this.ctx.storage.setAlarm(now + DAY_MS);
+      return Response.json({ ok: true });
+    }
+
+    if (!data.meta) return Response.json({ error: "Ese grupo no existe" }, { status: 404 });
+
+    if (url.pathname === "/info") {
+      return Response.json({ ok: true, name: data.meta.name, members: Object.keys(data.members).length });
+    }
+
+    if (url.pathname === "/ws") {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    return new Response("No encontrado", { status: 404 });
+  }
+
+  async webSocketMessage(ws, message) {
+    let msg;
+    try { msg = JSON.parse(String(message)); } catch { return; }
+    const data = await this.load();
+    if (!data.meta) {
+      ws.close(4004, "El grupo no existe");
+      return;
+    }
+
+    if (msg.type === "auth") {
+      if (!validSecret(msg.secret)) {
+        this.send(ws, { type: "error", code: "auth", message: "No se pudo entrar al grupo." });
+        return;
+      }
+      const id = await memberIdFor(msg.secret);
+      let member = data.members[id];
+      if (!member) {
+        const name = cleanText(msg.name, 40).trim();
+        if (!name) {
+          ws.close(4003, "No eres parte de este grupo");
+          return;
+        }
+        if (Object.keys(data.members).length >= MAX_GROUP_MEMBERS) {
+          this.send(ws, { type: "error", code: "full", message: "El grupo ya está lleno." });
+          return;
+        }
+        member = data.members[id] = { name, role: "member", joined: Date.now() };
+        await this.save("members");
+      }
+      ws.serializeAttachment({ id, director: false });
+      this.send(ws, this.snapshot(id));
+      this.broadcast({ type: "members", members: this.memberList() }, ws);
+      return;
+    }
+
+    const att = ws.deserializeAttachment();
+    const me = att?.id ? data.members[att.id] : null;
+    if (!me) {
+      ws.close(4003, "No eres parte de este grupo");
+      return;
+    }
+    const isAdmin = me.role === "admin";
+    const deny = () => this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador del grupo puede hacer eso." });
+    const list = msg.id ? data.lists[msg.id] : null;
+    const saveList = async (target) => {
+      target.updated = Date.now();
+      await this.save("lists");
+      this.broadcast({ type: "list", list: target });
+    };
+
+    switch (msg.type) {
+      case "list:create": {
+        if (!isAdmin) return deny();
+        if (Object.keys(data.lists).length >= MAX_GROUP_LISTS) {
+          this.send(ws, { type: "error", code: "limit", message: "El grupo ya tiene muchos listados. Borra alguno." });
+          return;
+        }
+        const now = Date.now();
+        const created = {
+          id: crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+          name: "Alabanzas", date: "", time: "", note: "",
+          ...cleanListFields(msg.list),
+          items: cleanItems(msg.list?.items),
+          created: now
+        };
+        data.lists[created.id] = created;
+        await saveList(created);
+        this.send(ws, { type: "list-created", id: created.id, ref: cleanText(msg.ref, 40) });
+        return;
+      }
+      case "list:update":
+        if (!isAdmin) return deny();
+        if (!list) return;
+        Object.assign(list, cleanListFields(msg.fields));
+        return saveList(list);
+      case "list:delete":
+        if (!isAdmin) return deny();
+        if (!list) return;
+        delete data.lists[msg.id];
+        await this.save("lists");
+        this.broadcast({ type: "list-deleted", id: msg.id });
+        return;
+      case "list:add": {
+        // Cualquiera del grupo puede agregar; solo el administrador quita.
+        const n = cleanInt(msg.n, 1, 99999, 0);
+        if (!list || !n || list.items.some((item) => item.n === n)) return;
+        if (list.items.length >= MAX_LIST_ITEMS) return;
+        list.items.push({ n });
+        return saveList(list);
+      }
+      case "list:remove":
+        if (!isAdmin) return deny();
+        if (!list) return;
+        list.items = list.items.filter((item) => item.n !== Number(msg.n));
+        return saveList(list);
+      case "list:note": {
+        if (!isAdmin) return deny();
+        const item = list?.items.find((entry) => entry.n === Number(msg.n));
+        if (!item) return;
+        const note = cleanText(msg.text, 200).trim();
+        if (note) item.o = note;
+        else delete item.o;
+        return saveList(list);
+      }
+      case "list:order": {
+        // Cualquiera del grupo puede ordenar, pero solo con las mismas alabanzas.
+        if (!list || !Array.isArray(msg.order)) return;
+        const order = msg.order.map(Number);
+        const current = list.items.map((item) => item.n);
+        if (order.length !== current.length || [...order].sort().join() !== [...current].sort().join()) return;
+        const byNumber = new Map(list.items.map((item) => [item.n, item]));
+        list.items = order.map((n) => byNumber.get(n));
+        return saveList(list);
+      }
+      case "list:key": {
+        const item = list?.items.find((entry) => entry.n === Number(msg.n));
+        if (!item) return;
+        item.k = cleanInt(msg.shift, -11, 11, 0);
+        return saveList(list);
+      }
+      case "live:start":
+        if (!isAdmin) return deny();
+        // Solo un teléfono dirige: el que tocó "Dirigir".
+        for (const socket of this.sockets()) {
+          const other = socket.deserializeAttachment();
+          if (other.director) socket.serializeAttachment({ ...other, director: false });
+        }
+        ws.serializeAttachment({ ...att, director: true });
+        data.live = { directorId: att.id, startedAt: Date.now(), state: null };
+        await this.save("live");
+        this.broadcast({ type: "live", live: this.liveForClient() });
+        return;
+      case "live:state": {
+        if (!att.director || !data.live) return;
+        const state = cleanLiveState(msg.state, data.live.state?.seq || 0);
+        state.listId = cleanText(msg.state?.listId, 40);
+        data.live.state = state;
+        await this.save("live");
+        this.broadcast({ type: "live-state", state }, ws);
+        return;
+      }
+      case "live:stop":
+        if (!att.director) return;
+        return this.endLive(ws);
+      case "member:remove": {
+        if (!isAdmin) return deny();
+        const targetId = String(msg.memberId || "");
+        if (!data.members[targetId] || targetId === att.id) return;
+        delete data.members[targetId];
+        await this.save("members");
+        for (const socket of this.sockets()) {
+          if (socket.deserializeAttachment().id === targetId) {
+            this.send(socket, { type: "removed" });
+            try { socket.close(4003, "Te quitaron del grupo"); } catch { /* ya cerrada */ }
+          }
+        }
+        this.broadcast({ type: "members", members: this.memberList() });
+        return;
+      }
+      case "member:rename": {
+        const name = cleanText(msg.name, 40).trim();
+        if (!name) return;
+        me.name = name;
+        await this.save("members");
+        this.broadcast({ type: "members", members: this.memberList() });
+        return;
+      }
+      case "group:rename": {
+        if (!isAdmin) return deny();
+        const name = cleanText(msg.name, 60).trim();
+        if (!name) return;
+        data.meta.name = name;
+        await this.save("meta");
+        this.broadcast({ type: "group", group: { code: data.meta.code, name } });
+        return;
+      }
+      case "group:leave": {
+        if (isAdmin) return deny(); // el administrador elimina el grupo en vez de salir
+        delete data.members[att.id];
+        await this.save("members");
+        this.send(ws, { type: "left" });
+        try { ws.close(1000, "Saliste del grupo"); } catch { /* ya cerrada */ }
+        this.broadcast({ type: "members", members: this.memberList(ws) }, ws);
+        return;
+      }
+      case "group:delete":
+        if (!isAdmin) return deny();
+        this.broadcast({ type: "group-deleted" });
+        for (const socket of this.ctx.getWebSockets()) {
+          try { socket.close(4004, "Grupo eliminado"); } catch { /* ya cerrada */ }
+        }
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        this.data = null;
+        return;
+      default:
+    }
+  }
+
+  async endLive(exceptSocket) {
+    if (!this.data.live) return;
+    this.data.live = null;
+    await this.save("live");
+    for (const socket of this.sockets()) {
+      const att = socket.deserializeAttachment();
+      if (att.director) socket.serializeAttachment({ ...att, director: false });
+    }
+    this.broadcast({ type: "live-ended" }, exceptSocket);
+  }
+
+  async webSocketClose(ws, code) {
+    try { ws.close(code === 1005 || code === 1006 ? 1000 : code, "Adiós"); } catch { /* ya cerrada */ }
+    await this.afterSocketGone(ws);
+  }
+
+  async webSocketError(ws) {
+    await this.afterSocketGone(ws);
+  }
+
+  async afterSocketGone(ws) {
+    const data = await this.load();
+    if (!data?.meta) return;
+    const att = ws.deserializeAttachment();
+    // Si el director se va (cierra la app, recarga o pierde internet), la dirección termina.
+    if (att?.director && data.live) await this.endLive(ws);
+    if (att?.id) this.broadcast({ type: "members", members: this.memberList(ws) }, ws);
+  }
+
+  async alarm() {
+    const data = await this.load();
+    if (!data.meta) return;
+    // Los listados se guardan un mes después de su fecha (o de su último cambio si no tienen fecha).
+    const now = Date.now();
+    const cutoff = new Date(now - GROUP_LIST_DAYS * DAY_MS).toISOString().slice(0, 10);
+    const removed = [];
+    for (const [id, list] of Object.entries(data.lists)) {
+      const old = list.date ? list.date < cutoff : (list.updated || list.created || 0) < now - GROUP_LIST_DAYS * DAY_MS;
+      if (old) {
+        delete data.lists[id];
+        removed.push(id);
+      }
+    }
+    if (removed.length) {
+      await this.save("lists");
+      removed.forEach((id) => this.broadcast({ type: "list-deleted", id }));
+    }
+    await this.ctx.storage.setAlarm(now + DAY_MS);
   }
 }
