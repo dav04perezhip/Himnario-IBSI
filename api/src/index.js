@@ -13,6 +13,8 @@
 //   POST   /live              → empezar el modo director: devuelve { code, token }
 //   GET    /live/:code        → ¿existe la sesión? + estado actual
 //   GET    /live/:code/ws     → WebSocket (con ?token= es el director; sin él, músico que sigue)
+//   PUT    /categories/:id    → crear o cambiar una categoría de alabanzas      (requiere clave)
+//   DELETE /categories/:id    → borrar una categoría                            (requiere clave)
 //   POST   /groups            → crear un grupo: devuelve { code } (quien lo crea es el administrador)
 //   GET    /groups/:code      → ¿existe el grupo? (nombre y número de miembros)
 //   GET    /groups/:code/ws   → WebSocket del grupo (listados, historial y dirección en vivo)
@@ -40,6 +42,12 @@ export default {
       const path = url.pathname.replace(/\/+$/, "") || "/";
       const songMatch = /^\/songs\/([A-Za-z0-9-]{8,64})$/.exec(path);
       const fixMatch = /^\/fixes\/(\d{1,4})$/.exec(path);
+      const categoryMatch = /^\/categories\/([a-z0-9-]{2,40})$/.exec(path);
+      if (categoryMatch) {
+        if (!isAdmin(request, env)) return unauthorized(cors);
+        if (request.method === "PUT") return saveCategory(categoryMatch[1], request, env, cors);
+        if (request.method === "DELETE") return deleteCategory(categoryMatch[1], env, cors);
+      }
       const liveMatch = /^\/live\/([A-Za-z0-9]{4,8})(\/ws)?$/.exec(path);
 
       if (request.method === "POST" && path === "/live") return createLive(env, cors);
@@ -178,7 +186,56 @@ async function listSongs(env, cors) {
     // La tabla `fixes` todavía no existe (falta ejecutar fixes.sql): sin correcciones.
     if (!/no such table/i.test(String(error))) throw error;
   }
-  return json({ songs: results.map(toClient), fixes, serverTime: Date.now() }, 200, cors);
+  let categories = [];
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT id, name, keywords, include_numbers, exclude_numbers, sort, updated_at FROM categories ORDER BY sort, name"
+    ).all();
+    categories = rows.results.map((row) => ({
+      id: row.id,
+      name: row.name,
+      keywords: row.keywords,
+      include: JSON.parse(row.include_numbers || "[]"),
+      exclude: JSON.parse(row.exclude_numbers || "[]"),
+      sort: row.sort,
+      updatedAt: row.updated_at
+    }));
+  } catch (error) {
+    // La tabla `categories` todavía no existe (falta ejecutar categories.sql).
+    if (!/no such table/i.test(String(error))) throw error;
+  }
+  return json({ songs: results.map(toClient), fixes, categories, serverTime: Date.now() }, 200, cors);
+}
+
+function cleanNumberList(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 100000))].slice(0, 600);
+}
+
+async function saveCategory(id, request, env, cors) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Datos no válidos" }, 400, cors);
+  }
+  const name = String(body.name || "").trim().slice(0, 40);
+  if (!name) return json({ error: "Falta el nombre de la categoría" }, 400, cors);
+  const keywords = String(body.keywords || "").slice(0, 800);
+  const include = cleanNumberList(body.include);
+  const exclude = cleanNumberList(body.exclude);
+  const sort = Number.isInteger(body.sort) ? body.sort : 0;
+  await env.DB.prepare(
+    `INSERT INTO categories (id, name, keywords, include_numbers, exclude_numbers, sort, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(id) DO UPDATE SET name = ?2, keywords = ?3, include_numbers = ?4, exclude_numbers = ?5, sort = ?6, updated_at = ?7`
+  ).bind(id, name, keywords, JSON.stringify(include), JSON.stringify(exclude), sort, Date.now()).run();
+  return json({ category: { id, name, keywords, include, exclude, sort } }, 200, cors);
+}
+
+async function deleteCategory(id, env, cors) {
+  await env.DB.prepare("DELETE FROM categories WHERE id = ?1").bind(id).run();
+  return json({ ok: true }, 200, cors);
 }
 
 async function saveFix(number, request, env, cors) {
@@ -419,6 +476,7 @@ const GROUP_LIST_DAYS = 30;
 const MAX_GROUP_MEMBERS = 60;
 const MAX_GROUP_LISTS = 60;
 const MAX_LIST_ITEMS = 40;
+const MAX_EXTRA_ADMINS = 3; // además del creador
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function sha256Hex(text) {
@@ -528,8 +586,10 @@ export class GroupRoom extends DurableObject {
   memberList(except) {
     const online = new Set(this.sockets().filter((ws) => ws !== except).map((ws) => ws.deserializeAttachment().id));
     return Object.entries(this.data.members)
-      .map(([id, m]) => ({ id, name: m.name, role: m.role, joined: m.joined, online: online.has(id) }))
-      .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "admin" ? -1 : 1));
+      .map(([id, m]) => ({
+        id, name: m.name, role: m.role, owner: id === this.data.meta.adminId, joined: m.joined, online: online.has(id)
+      }))
+      .sort((a, b) => (b.owner - a.owner) || (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "admin" ? -1 : 1));
   }
 
   liveForClient() {
@@ -542,7 +602,7 @@ export class GroupRoom extends DurableObject {
     return {
       type: "snapshot",
       group: { code: meta.code, name: meta.name },
-      me: { id: memberId, role: members[memberId].role, name: members[memberId].name },
+      me: { id: memberId, role: members[memberId].role, name: members[memberId].name, owner: memberId === meta.adminId },
       members: this.memberList(),
       lists: Object.values(lists),
       live: this.liveForClient()
@@ -627,6 +687,7 @@ export class GroupRoom extends DurableObject {
       return;
     }
     const isAdmin = me.role === "admin";
+    const isOwner = att.id === data.meta.adminId; // quien creó el grupo
     const deny = () => this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador del grupo puede hacer eso." });
     const list = msg.id ? data.lists[msg.id] : null;
     const saveList = async (target) => {
@@ -729,10 +790,34 @@ export class GroupRoom extends DurableObject {
       case "live:stop":
         if (!att.director) return;
         return this.endLive(ws);
+      case "member:role": {
+        // Solo el creador pone o quita administradores (máximo 3 además de él).
+        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede cambiar los administradores." });
+        const targetId = String(msg.memberId || "");
+        const target = data.members[targetId];
+        if (!target || targetId === data.meta.adminId) return;
+        const role = msg.role === "admin" ? "admin" : "member";
+        if (role === "admin" && target.role !== "admin") {
+          const extra = Object.entries(data.members).filter(([id, m]) => m.role === "admin" && id !== data.meta.adminId).length;
+          if (extra >= MAX_EXTRA_ADMINS) {
+            this.send(ws, { type: "error", code: "limit", message: "Ya hay 3 administradores además de ti." });
+            return;
+          }
+        }
+        target.role = role;
+        await this.save("members");
+        if (role === "member" && data.live?.directorId === targetId) await this.endLive();
+        this.broadcast({ type: "members", members: this.memberList() });
+        return;
+      }
       case "member:remove": {
         if (!isAdmin) return deny();
         const targetId = String(msg.memberId || "");
-        if (!data.members[targetId] || targetId === att.id) return;
+        if (!data.members[targetId] || targetId === att.id || targetId === data.meta.adminId) return;
+        if (data.members[targetId].role === "admin" && !isOwner) {
+          this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede quitar a un administrador." });
+          return;
+        }
         delete data.members[targetId];
         await this.save("members");
         for (const socket of this.sockets()) {
@@ -762,7 +847,10 @@ export class GroupRoom extends DurableObject {
         return;
       }
       case "group:leave": {
-        if (isAdmin) return deny(); // el administrador elimina el grupo en vez de salir
+        if (isOwner) {
+          this.send(ws, { type: "error", code: "forbidden", message: "Quien creó el grupo no puede salir; puede eliminarlo." });
+          return;
+        }
         delete data.members[att.id];
         await this.save("members");
         this.send(ws, { type: "left" });
@@ -771,7 +859,7 @@ export class GroupRoom extends DurableObject {
         return;
       }
       case "group:delete":
-        if (!isAdmin) return deny();
+        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede eliminarlo." });
         this.broadcast({ type: "group-deleted" });
         for (const socket of this.ctx.getWebSockets()) {
           try { socket.close(4004, "Grupo eliminado"); } catch { /* ya cerrada */ }

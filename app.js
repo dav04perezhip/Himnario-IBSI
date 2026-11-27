@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.16";
+const APP_VERSION = "3.17";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -39,7 +39,8 @@ const STORAGE_KEYS = {
   live: "ibsi-live-v1",
   groups: "ibsi-groups-v1",
   device: "ibsi-device-v1",
-  myName: "ibsi-my-name-v1"
+  myName: "ibsi-my-name-v1",
+  categories: "ibsi-categories-cache-v1"
 };
 
 const SHARP_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -169,11 +170,6 @@ const elements = {
   statLists: document.querySelector("#statLists"),
   statUpcoming: document.querySelector("#statUpcoming"),
   statHymns: document.querySelector("#statHymns"),
-  liveCard: document.querySelector("#liveCard"),
-  liveCardTitle: document.querySelector("#liveCardTitle"),
-  liveCardText: document.querySelector("#liveCardText"),
-  startLiveButton: document.querySelector("#startLiveButton"),
-  joinLiveButton: document.querySelector("#joinLiveButton"),
   listsFilter: document.querySelector("#listsFilter"),
   listsFilterEmpty: document.querySelector("#listsFilterEmpty"),
   newListFab: document.querySelector("#newListFab"),
@@ -183,7 +179,6 @@ const elements = {
   activeListNote: document.querySelector("#activeListNote"),
   activeListCount: document.querySelector("#activeListCount"),
   playListButton: document.querySelector("#playListButton"),
-  directListButton: document.querySelector("#directListButton"),
   listDetails: document.querySelector("#listDetails"),
   setlistNote: document.querySelector("#setlistNote"),
   viewerNote: document.querySelector("#viewerNote"),
@@ -199,7 +194,8 @@ const elements = {
   viewerLiveChipText: document.querySelector("#viewerLiveChipText"),
   groupsView: document.querySelector("#groupsView"),
   groupsBody: document.querySelector("#groupsBody"),
-  groupsTabBadge: document.querySelector("#groupsTabBadge")
+  groupsTabBadge: document.querySelector("#groupsTabBadge"),
+  categoryChip: document.querySelector("#categoryChip")
 };
 
 // ---------- Tono y notas de cada alabanza dentro de un listado ----------
@@ -333,10 +329,6 @@ function openListMenu() {
   openSheet(displayListName(list), (body) => {
     body.append(
       sheetAction("Compartir por WhatsApp", () => { closeSheet(); shareActiveList(); }, { disabled: !list.hymns.length }),
-      sheetAction(liveSession?.role === "director" ? "Dirigir este listado (ya estás dirigiendo)" : "Dirigir este listado", () => {
-        closeSheet();
-        directActiveList();
-      }),
       sheetAction("Datos del servicio", () => {
         closeSheet();
         elements.listDetails.open = true;
@@ -451,205 +443,11 @@ function playActiveList() {
   openViewer(list.hymns[0], { source: "setlist", listId: list.id });
 }
 
-async function directActiveList() {
-  const list = getActiveList();
-  if (!liveSession || liveSession.role !== "director") {
-    const started = await startLive();
-    if (!started) return;
-  }
-  if (list?.hymns.length) openViewer(list.hymns[0], { source: "setlist", listId: list.id });
-  openLiveInvite();
-}
-
 // ---------- Modo director (en vivo) ----------
 
 const LIVE_WS_BASE = SHARED_API.replace(/^http/, "ws");
-const LIVE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 let liveSession = null;
 let liveBroadcastTimer = null;
-
-function liveLink(code) {
-  return `${PUBLIC_URL}#vivo=${code}`;
-}
-
-function saveLiveSession() {
-  try {
-    if (!liveSession || liveSession.kind === "group") {
-      localStorage.removeItem(STORAGE_KEYS.live);
-      return;
-    }
-    const { role, code, token } = liveSession;
-    localStorage.setItem(STORAGE_KEYS.live, JSON.stringify({ role, code, token: token || "", at: Date.now() }));
-  } catch { /* sin almacenamiento: la sesión sigue mientras la app esté abierta */ }
-}
-
-function restoreLiveSession() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.live) || "null");
-    if (!saved?.code || Date.now() - Number(saved.at) > LIVE_MAX_AGE_MS) {
-      localStorage.removeItem(STORAGE_KEYS.live);
-      return;
-    }
-    liveSession = newLiveSession(saved.role === "director" ? "director" : "follower", saved.code, saved.token);
-    connectLive();
-    renderLiveUi();
-  } catch {
-    localStorage.removeItem(STORAGE_KEYS.live);
-  }
-}
-
-function newLiveSession(role, code, token = "") {
-  return { role, code, token, ws: null, state: null, listeners: 0, status: "connecting", retries: 0, ended: false };
-}
-
-async function startLive() {
-  if (liveSession?.role === "director") return true;
-  if (!navigator.onLine) {
-    showToast("Necesitas internet para el modo director.");
-    return false;
-  }
-  try {
-    const response = await fetch(`${SHARED_API}/live`, { method: "POST" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { code, token } = await response.json();
-    if (liveSession) stopLive({ silent: true });
-    liveSession = newLiveSession("director", code, token);
-    saveLiveSession();
-    connectLive();
-    renderLiveUi();
-    return true;
-  } catch (error) {
-    console.warn(error);
-    showToast("No se pudo iniciar el modo director. Revisa tu internet.");
-    return false;
-  }
-}
-
-async function joinLive(rawCode) {
-  const code = String(rawCode || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (code.length < 4) {
-    showToast("Escribe el código de 4 letras que te dio el director.");
-    return false;
-  }
-  if (liveSession?.code === code) return true;
-  try {
-    const response = await fetch(`${SHARED_API}/live/${code}`, { cache: "no-store" });
-    if (response.status === 404) {
-      showToast("Ese código no existe o la sesión ya terminó.");
-      return false;
-    }
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  } catch (error) {
-    console.warn(error);
-    showToast("No se pudo conectar. Revisa tu internet.");
-    return false;
-  }
-  if (liveSession) stopLive({ silent: true });
-  liveSession = newLiveSession("follower", code);
-  saveLiveSession();
-  connectLive();
-  renderLiveUi();
-  showToast(`Conectado a la sesión ${code}. Las alabanzas cambiarán solas.`);
-  return true;
-}
-
-function connectLive() {
-  const session = liveSession;
-  if (!session) return;
-  clearTimeout(session.retryTimer);
-  clearInterval(session.pingTimer);
-  if (session.ws) {
-    try { session.ws.close(); } catch { /* ya cerrada */ }
-  }
-
-  const query = session.role === "director" ? `?token=${encodeURIComponent(session.token)}` : "";
-  let ws;
-  try {
-    ws = new WebSocket(`${LIVE_WS_BASE}/live/${session.code}/ws${query}`);
-  } catch {
-    scheduleLiveReconnect(session);
-    return;
-  }
-  session.ws = ws;
-  session.status = "connecting";
-  renderLiveUi();
-
-  ws.addEventListener("open", () => {
-    if (liveSession !== session || session.ws !== ws) return;
-    session.status = "online";
-    session.retries = 0;
-    session.pingTimer = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-    }, 25000);
-    renderLiveUi();
-    if (session.role === "director") liveBroadcast(true);
-  });
-
-  ws.addEventListener("message", (event) => {
-    if (liveSession !== session || event.data === "pong") return;
-    let data;
-    try { data = JSON.parse(event.data); } catch { return; }
-    handleLiveMessage(data);
-  });
-
-  ws.addEventListener("close", () => {
-    if (liveSession !== session || session.ws !== ws) return;
-    clearInterval(session.pingTimer);
-    if (session.ended) return;
-    session.status = "offline";
-    renderLiveUi();
-    scheduleLiveReconnect(session);
-  });
-}
-
-function scheduleLiveReconnect(session) {
-  const delay = Math.min(15000, 1000 * 2 ** session.retries);
-  session.retries += 1;
-  session.retryTimer = setTimeout(async () => {
-    if (liveSession !== session) return;
-    if (session.retries > 2) {
-      // Después de varios intentos, ver si la sesión todavía existe.
-      try {
-        const response = await fetch(`${SHARED_API}/live/${session.code}`, { cache: "no-store" });
-        if (response.status === 404) {
-          endLiveLocally("La sesión en vivo terminó.");
-          return;
-        }
-      } catch { /* sin internet: seguir intentando */ }
-    }
-    if (liveSession === session) connectLive();
-  }, delay);
-}
-
-function reconnectLiveIfNeeded() {
-  if (!liveSession || liveSession.ended || liveSession.kind === "group") return;
-  const ws = liveSession.ws;
-  if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-    liveSession.retries = 0;
-    connectLive();
-  }
-}
-
-function handleLiveMessage(data) {
-  if (!liveSession) return;
-  if (data.type === "hello") {
-    liveSession.listeners = Number(data.listeners) || 0;
-    if (liveSession.role === "director" && data.role !== "director") {
-      // El código ya no es nuestro (por ejemplo, venció): se termina.
-      endLiveLocally("La sesión que dirigías ya no existe.");
-      return;
-    }
-    if (liveSession.role === "follower" && data.state) applyLiveState(data.state);
-    renderLiveUi();
-  } else if (data.type === "count") {
-    liveSession.listeners = Number(data.listeners) || 0;
-    renderLiveUi();
-  } else if (data.type === "state" && liveSession.role === "follower") {
-    applyLiveState(data.state);
-  } else if (data.type === "ended") {
-    endLiveLocally(liveSession.role === "follower" ? "El director terminó la sesión." : "Sesión terminada.");
-  }
-}
 
 // Lista "virtual" con la que se mueve el músico: la del director, con sus tonos.
 function liveViewerList() {
@@ -726,14 +524,7 @@ function liveBroadcast(immediate = false) {
   const send = () => {
     const state = buildLiveState();
     if (!state || !liveSession) return;
-    if (liveSession.kind === "group") {
-      if (groupSend(liveSession.group, { type: "live:state", state }, { quiet: true })) liveSession.lastSent = state;
-      return;
-    }
-    const ws = liveSession.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return; // se envía al reconectar
-    ws.send(JSON.stringify({ type: "state", state }));
-    liveSession.lastSent = state;
+    if (groupSend(liveSession.group, { type: "live:state", state }, { quiet: true })) liveSession.lastSent = state;
   };
   if (immediate) send();
   else liveBroadcastTimer = setTimeout(send, 120);
@@ -743,23 +534,19 @@ function stopLive({ silent = false } = {}) {
   const session = liveSession;
   if (!session) return;
   session.ended = true;
-  if (session.kind === "group") {
-    const conn = groupConns.get(session.group);
-    if (session.role === "director") {
-      if (conn) {
-        conn.stopRequested = true;
-        conn.directing = false;
-      }
-      groupSend(session.group, { type: "live:stop" }, { quiet: true });
-    } else {
-      // Deja de seguir solo esta vez: si el director vuelve a dirigir, se une otra vez.
-      groupUnfollowed[session.group] = getGroup(session.group)?.live?.startedAt || 0;
+  const conn = groupConns.get(session.group);
+  if (session.role === "director") {
+    if (conn) {
+      conn.stopRequested = true;
+      conn.directing = false;
     }
-  } else if (session.role === "director" && session.ws?.readyState === WebSocket.OPEN) {
-    session.ws.send(JSON.stringify({ type: "end" }));
+    groupSend(session.group, { type: "live:stop" }, { quiet: true });
+  } else {
+    // Deja de seguir solo esta vez: si el director vuelve a dirigir, se une otra vez.
+    groupUnfollowed[session.group] = getGroup(session.group)?.live?.startedAt || 0;
   }
   teardownLive(session);
-  if (!silent) showToast(session.role === "director" ? "Terminaste la sesión en vivo." : "Saliste de la sesión en vivo.");
+  if (!silent) showToast(session.role === "director" ? "Terminaste la dirección." : "Dejaste de seguir al director.");
 }
 
 function endLiveLocally(message) {
@@ -771,12 +558,8 @@ function endLiveLocally(message) {
 }
 
 function teardownLive(session) {
-  clearTimeout(session.retryTimer);
-  clearInterval(session.pingTimer);
   clearTimeout(liveBroadcastTimer);
-  try { session.ws?.close(1000); } catch { /* ya cerrada */ }
   if (liveSession === session) liveSession = null;
-  saveLiveSession();
   if (viewerContext.source === "live") {
     // En un grupo, cada quien se queda en el listado del director para seguir a su ritmo.
     const listId = session.state?.listId;
@@ -813,7 +596,7 @@ function renderLiveUi() {
   elements.viewerLiveChip.classList.toggle("offline", active && session.status !== "online");
   if (active) {
     // Versión corta para la esquina del visor: "29KE · 3 👥" o "29KE".
-    const chipName = session.kind === "group" ? (session.role === "director" ? "Dirigiendo" : "En vivo") : session.code;
+    const chipName = session.role === "director" ? "Dirigiendo" : "En vivo";
     elements.viewerLiveChipText.textContent = session.status !== "online"
       ? `${chipName} · …`
       : session.role === "director" ? `${chipName} · ${session.listeners}` : chipName;
@@ -824,42 +607,6 @@ function renderLiveUi() {
     elements.liveBarAction.textContent = session.role === "director" ? "Invitar" : "Ver";
     elements.liveBarStop.textContent = session.role === "director" ? "Terminar" : "Salir";
   }
-
-  if (!active) {
-    elements.liveCardTitle.textContent = "Modo director";
-    elements.liveCardText.textContent = "Tú cambias la alabanza y el tono, y a todos los músicos les cambia al mismo tiempo.";
-    elements.startLiveButton.textContent = "Dirigir";
-    elements.joinLiveButton.textContent = "Unirme con código";
-  } else if (session.role === "director") {
-    elements.liveCardTitle.textContent = `Estás dirigiendo · ${session.code}`;
-    elements.liveCardText.textContent = `${session.listeners} músico${session.listeners === 1 ? "" : "s"} conectado${session.listeners === 1 ? "" : "s"}. Abre un listado o una alabanza y les cambiará a todos.`;
-    elements.startLiveButton.textContent = "Invitar";
-    elements.joinLiveButton.textContent = "Terminar";
-  } else {
-    elements.liveCardTitle.textContent = `Siguiendo al director · ${session.code}`;
-    elements.liveCardText.textContent = session.state?.title
-      ? `Ahora: ${session.state.title}. Cuando cambie, se abrirá sola.`
-      : "Cuando el director abra una alabanza, se abrirá sola en tu teléfono.";
-    elements.startLiveButton.textContent = "Ver ahora";
-    elements.joinLiveButton.textContent = "Salir";
-  }
-  elements.liveCard.classList.toggle("is-live", active);
-  elements.directListButton.textContent = session?.role === "director" ? "● Dirigiendo" : "Dirigir";
-}
-
-function liveCardPrimary() {
-  if (!liveSession) {
-    startLive().then((ok) => ok && openLiveInvite());
-  } else if (liveSession.role === "director") {
-    openLiveInvite();
-  } else {
-    showLiveNow();
-  }
-}
-
-function liveCardSecondary() {
-  if (!liveSession) openJoinSheet();
-  else confirmStopLive();
 }
 
 // Opciones del modo en vivo desde la esquina del visor.
@@ -874,22 +621,21 @@ function openLiveMenu() {
       : director
         ? `${liveSession.listeners} músico${liveSession.listeners === 1 ? "" : "s"} conectado${liveSession.listeners === 1 ? "" : "s"}.`
         : liveSession.state?.title ? `El director está en: ${liveSession.state.title}.` : "Esperando al director.";
-    const groupSession = liveSession.kind === "group";
     body.appendChild(note);
     if (director) {
       body.append(
-        sheetAction("Invitar a los músicos", () => openLiveInvite(), { hint: "Código y enlace por WhatsApp" }),
+        sheetAction("Invitar a los músicos", () => openLiveInvite(), { hint: "Código del grupo y enlace por WhatsApp" }),
         sheetAction("Agregar esta alabanza a mi listado", () => { closeSheet(); elements.viewerAddButton.click(); }, {
           disabled: !currentHymn || elements.viewerAddButton.disabled
         }),
-        sheetAction("Terminar la sesión", () => { closeSheet(); confirmStopLive(); }, { danger: true })
+        sheetAction("Terminar la dirección", () => { closeSheet(); confirmStopLive(); }, { danger: true })
       );
     } else {
       body.append(
         sheetAction("Volver a la del director", () => { closeSheet(); showLiveNow(); }),
-        sheetAction(groupSession ? "Dejar de seguir al director" : "Salir de la sesión", () => { closeSheet(); confirmStopLive(); }, {
+        sheetAction("Dejar de seguir al director", () => { closeSheet(); confirmStopLive(); }, {
           danger: true,
-          hint: groupSession ? "Te quedas en esta alabanza y la mueves tú." : ""
+          hint: "Te quedas en esta alabanza y la mueves tú."
         })
       );
     }
@@ -900,7 +646,7 @@ function confirmStopLive() {
   if (!liveSession) return;
   const question = liveSession.role === "director"
     ? "¿Terminar la dirección? Cada músico se quedará en la alabanza donde va."
-    : liveSession.kind === "group" ? "¿Dejar de seguir al director? Te quedas en esta alabanza." : "¿Salir de la sesión en vivo?";
+    : "¿Dejar de seguir al director? Te quedas en esta alabanza.";
   if (confirm(question)) stopLive();
 }
 
@@ -915,86 +661,7 @@ function showLiveNow() {
 }
 
 function openLiveInvite() {
-  if (liveSession?.kind === "group") {
-    openGroupInvite(liveSession.group);
-    return;
-  }
-  if (liveSession?.role !== "director") return;
-  const { code } = liveSession;
-  const link = liveLink(code);
-  const message = `🎶 Himnario IBSI en vivo\nToca el enlace para seguir las alabanzas del servicio:\n${link}\n\nO en la app: Listados → Unirme con código → ${code}`;
-
-  openSheet("Invitar a los músicos", (body) => {
-    const codeBox = document.createElement("div");
-    codeBox.className = "live-code";
-    codeBox.innerHTML = `<small>Código de la sesión</small><strong>${escapeHtml(code)}</strong><p>Que abran el Himnario → <b>Listados</b> → <b>Unirme con código</b>, o envíales el enlace.</p>`;
-    const actions = document.createElement("div");
-    actions.className = "sheet-buttons";
-    const whatsapp = document.createElement("a");
-    whatsapp.className = "primary";
-    whatsapp.href = `https://wa.me/?text=${encodeURIComponent(message)}`;
-    whatsapp.target = "_blank";
-    whatsapp.rel = "noopener";
-    whatsapp.textContent = "Enviar por WhatsApp";
-    const copy = document.createElement("button");
-    copy.type = "button";
-    copy.className = "secondary-dark";
-    copy.textContent = "Copiar enlace";
-    copy.addEventListener("click", async () => {
-      try {
-        await copyShareContent(link);
-        showToast("Enlace copiado.");
-      } catch {
-        showToast(link);
-      }
-    });
-    actions.append(whatsapp, copy);
-    const tip = document.createElement("p");
-    tip.className = "sheet-note";
-    tip.textContent = "Lo que abras (y el tono que elijas) les aparecerá a todos. Deja la pantalla encendida mientras diriges.";
-    body.append(codeBox, actions, tip);
-  });
-}
-
-function openJoinSheet() {
-  openSheet("Unirme al director", (body) => {
-    const note = document.createElement("p");
-    note.className = "sheet-note";
-    note.textContent = "Escribe el código de 4 letras que aparece en el teléfono del director.";
-    const input = document.createElement("input");
-    input.className = "live-code-input";
-    input.type = "text";
-    input.maxLength = 6;
-    input.autocomplete = "off";
-    input.setAttribute("autocapitalize", "characters");
-    input.setAttribute("spellcheck", "false");
-    input.placeholder = "ABCD";
-    input.setAttribute("aria-label", "Código de la sesión");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "primary";
-    button.textContent = "Unirme";
-    const submit = async () => {
-      button.disabled = true;
-      const ok = await joinLive(input.value);
-      button.disabled = false;
-      if (ok) closeSheet();
-    };
-    button.addEventListener("click", submit);
-    input.addEventListener("input", () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); });
-    input.addEventListener("keydown", (event) => { if (event.key === "Enter") submit(); });
-    const actions = document.createElement("div");
-    actions.className = "sheet-buttons";
-    actions.appendChild(button);
-    body.append(note, input, actions);
-  });
-}
-
-function liveCodeFromHash() {
-  const match = window.location.hash.match(/^#vivo=([A-Za-z0-9]{4,8})$/);
-  if (!match) return null;
-  history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
-  return match[1].toUpperCase();
+  if (liveSession) openGroupInvite(liveSession.group);
 }
 
 
@@ -1228,6 +895,12 @@ function isAdminOf(group) {
   return group?.me?.role === "admin";
 }
 
+function isOwnerOf(group) {
+  return Boolean(group?.me?.owner);
+}
+
+const MAX_EXTRA_ADMINS = 3;
+
 function groupListById(code, listId) {
   return getGroup(code)?.lists.find((list) => list.id === listId) || null;
 }
@@ -1415,9 +1088,16 @@ function handleGroupMessage(conn, message) {
       syncGroupLive(code);
       return;
     }
-    case "members":
+    case "members": {
       if (!group) return;
       group.members = message.members;
+      const mine = message.members.find((member) => member.id === group.me?.id);
+      if (mine && group.me && mine.role !== group.me.role) {
+        showToast(mine.role === "admin"
+          ? `Ahora eres administrador de “${group.name}”.`
+          : `Ya no eres administrador de “${group.name}”.`);
+        group.me = { ...group.me, role: mine.role, owner: mine.owner };
+      }
       persistGroups();
       if (liveSession?.kind === "group" && liveSession.group === code) {
         liveSession.listeners = groupListeners(group);
@@ -1425,6 +1105,7 @@ function handleGroupMessage(conn, message) {
       }
       renderGroups();
       return;
+    }
     case "group":
       if (!group) return;
       group.name = message.group.name;
@@ -1738,7 +1419,8 @@ function groupsHomeHtml() {
 function groupLiveBoxHtml(group) {
   const admin = isAdminOf(group);
   const online = groupIsOnline(group.code);
-  if (admin) {
+  const someoneElseDirects = group.live && group.live.directorId !== group.me?.id;
+  if (admin && !someoneElseDirects) {
     if (directingGroup(group.code)) {
       const listeners = groupListeners(group);
       return `
@@ -1769,11 +1451,12 @@ function groupLiveBoxHtml(group) {
   if (group.live) {
     const following = followingGroup(group.code);
     const title = group.live.state?.title;
+    const director = group.members.find((member) => member.id === group.live.directorId)?.name;
     return `
       <section class="live-card is-live">
         <span class="live-card-icon" aria-hidden="true">${GROUP_ICON_LIVE}</span>
         <div class="live-card-copy">
-          <h3>El director está dirigiendo</h3>
+          <h3>${director ? `${escapeHtml(director)} está dirigiendo` : "El director está dirigiendo"}</h3>
           <p>${title ? `Ahora: ${escapeHtml(title)}.` : "Esperando la primera alabanza."} ${following ? "Se te abre sola." : "Dejaste de seguirlo."}</p>
         </div>
         <div class="live-card-actions">
@@ -1781,6 +1464,7 @@ function groupLiveBoxHtml(group) {
             ? `<button type="button" class="primary compact" data-action="group-show-current">Ver alabanza</button>
                <button type="button" class="secondary-dark compact" data-action="group-unfollow">Dejar de seguir</button>`
             : `<button type="button" class="primary compact" data-action="group-follow">Seguir al director</button>`}
+          ${admin ? `<button type="button" class="secondary-dark compact" data-action="group-start-live">Dirigir yo</button>` : ""}
         </div>
       </section>`;
   }
@@ -1881,13 +1565,14 @@ function groupMembersHtml(group) {
         <span class="member-avatar">${escapeHtml(initials(member.name))}</span>
         <span class="member-copy">
           <strong>${escapeHtml(member.name)}${me ? " (tú)" : ""}</strong>
-          <small>${member.role === "admin" ? "Administrador" : "Músico"}</small>
+          <small>${member.owner ? "Creador del grupo" : member.role === "admin" ? "Administrador" : "Músico"}</small>
         </span>
         <span class="online-dot${member.online ? " on" : ""}" title="${member.online ? "En línea" : "Desconectado"}"></span>
-        ${admin && !me ? `<button type="button" class="kebab" data-action="group-member-menu" data-id="${escapeHtml(member.id)}" aria-label="Opciones de ${escapeHtml(member.name)}">${ICON_KEBAB}</button>` : ""}
+        ${!me && !member.owner && (isOwnerOf(group) || (admin && member.role !== "admin")) ? `<button type="button" class="kebab" data-action="group-member-menu" data-id="${escapeHtml(member.id)}" aria-label="Opciones de ${escapeHtml(member.name)}">${ICON_KEBAB}</button>` : ""}
       </div>`;
   }).join("");
   return `
+    ${isOwnerOf(group) ? `<p class="group-hint">Puedes nombrar hasta ${MAX_EXTRA_ADMINS} administradores más: también podrán crear listados, quitar alabanzas y dirigir. Toca ⋮ junto a un músico.</p>` : ""}
     <div class="members-list">${rows}</div>
     <button type="button" class="share-button group-invite-button" data-action="group-invite">Invitar músicos</button>`;
 }
@@ -2249,10 +1934,12 @@ function openGroupMenu(group) {
       }))
     );
     if (admin) {
+      body.appendChild(sheetAction("Cambiar el nombre del grupo", () => openRenameSheet("Nombre del grupo", group.name, 60, (value) => {
+        groupSend(group.code, { type: "group:rename", name: value });
+      })));
+    }
+    if (isOwnerOf(group)) {
       body.append(
-        sheetAction("Cambiar el nombre del grupo", () => openRenameSheet("Nombre del grupo", group.name, 60, (value) => {
-          groupSend(group.code, { type: "group:rename", name: value });
-        })),
         sheetAction("Eliminar el grupo", () => {
           closeSheet();
           if (!confirm(`¿Eliminar el grupo “${group.name}”? Se borrarán sus listados para todos.`)) return;
@@ -2273,6 +1960,25 @@ function openMemberMenu(group, memberId) {
   const member = group?.members.find((entry) => entry.id === memberId);
   if (!member) return;
   openSheet(member.name, (body) => {
+    if (isOwnerOf(group)) {
+      const extraAdmins = group.members.filter((entry) => entry.role === "admin" && !entry.owner).length;
+      if (member.role === "admin") {
+        body.appendChild(sheetAction("Quitar como administrador", () => {
+          closeSheet();
+          groupSend(group.code, { type: "member:role", memberId, role: "member" });
+        }, { hint: "Vuelve a ser músico" }));
+      } else {
+        body.appendChild(sheetAction("Hacer administrador", () => {
+          closeSheet();
+          groupSend(group.code, { type: "member:role", memberId, role: "admin" });
+        }, {
+          disabled: extraAdmins >= MAX_EXTRA_ADMINS,
+          hint: extraAdmins >= MAX_EXTRA_ADMINS
+            ? `Ya hay ${MAX_EXTRA_ADMINS} administradores además de ti`
+            : "Podrá crear listados, quitar alabanzas y dirigir"
+        }));
+      }
+    }
     body.appendChild(sheetAction("Quitar del grupo", () => {
       closeSheet();
       if (confirm(`¿Quitar a ${member.name} del grupo?`)) groupSend(group.code, { type: "member:remove", memberId });
@@ -2433,6 +2139,359 @@ function handleGroupHash() {
   return true;
 }
 
+// ---------- Categorías de alabanzas ----------
+//
+// Cada categoría tiene palabras clave. Una alabanza entra sola si su título o su letra tiene alguna
+// (también las nuevas que se publiquen después). El administrador puede agregar alguna a mano o
+// sacar las que no corresponden. "ador*" incluye todas las palabras que empiezan con "ador".
+
+const DEFAULT_CATEGORIES = [
+  { id: "santa-cena", name: "Santa Cena", keywords: "santa cena, cena, sangre, pan, copa, cordero, calvario, crucific*, memoria, partido" },
+  { id: "adoracion", name: "Adoración", keywords: "ador*, santo, digno, majestad, exalt*, postr*, rendid*, te alabo" },
+  { id: "jubilo", name: "Júbilo y celebración", keywords: "alegr*, gozo*, jubilo, cantad, celebr*, aplau*, danz*, aleluya, regocij*, fiesta" },
+  { id: "gratitud", name: "Gratitud", keywords: "gracias, agradec*, gratitud, bondad, fidelidad, fiel" },
+  { id: "espiritu-santo", name: "Espíritu Santo", keywords: "espiritu santo, espiritu, consolador, uncion, fuego, derrama*, lluvia" },
+  { id: "salvacion", name: "Salvación e invitación", keywords: "salva*, perdon*, pecad*, redenc*, redentor, rescat*, ven a cristo, ven a jesus" },
+  { id: "fe-confianza", name: "Fe y confianza", keywords: "fe, confi*, refugio, roca, fortaleza, escudo, no temere, pastor, ampar*" },
+  { id: "resurreccion", name: "Resurrección", keywords: "resucit*, resurreccion, tumba, sepulcro, vencio, victoria" },
+  { id: "cielo", name: "Cielo y segunda venida", keywords: "vendra, venida, cielo*, nubes, trompeta, mansion*, eternidad, cristo viene, viene pronto" },
+  { id: "navidad", name: "Navidad", keywords: "navidad, belen, pesebre, nacio, pastores, magos, estrella, noche de paz, emanuel" },
+  { id: "misiones", name: "Misiones y servicio", keywords: "mies, misiones, predicad*, evangelio, naciones, envia*, testigo*, sirv*" }
+].map((category, index) => ({ ...category, include: [], exclude: [], sort: index }));
+
+let categories = loadCategoriesCache();
+let catalogCategory = "";
+const hymnSearchTextCache = new Map();
+const categoryNumbersCache = new Map();
+
+function sanitizeCategory(raw) {
+  const numbers = (value) => (Array.isArray(value) ? [...new Set(value.map(Number).filter(Number.isInteger))] : []);
+  return {
+    id: String(raw?.id || ""),
+    name: String(raw?.name || "Categoría").slice(0, 40),
+    keywords: String(raw?.keywords || "").slice(0, 800),
+    include: numbers(raw?.include),
+    exclude: numbers(raw?.exclude),
+    sort: Number(raw?.sort) || 0
+  };
+}
+
+function loadCategoriesCache() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEYS.categories) || "[]");
+    return Array.isArray(parsed) ? parsed.map(sanitizeCategory).filter((category) => category.id) : [];
+  } catch {
+    return [];
+  }
+}
+
+function usingDefaultCategories() {
+  return categories.length === 0;
+}
+
+// Si todavía nadie guardó categorías, se usan las sugeridas.
+function activeCategories() {
+  return usingDefaultCategories() ? DEFAULT_CATEGORIES : categories;
+}
+
+function invalidateCategoryCache() {
+  hymnSearchTextCache.clear();
+  categoryNumbersCache.clear();
+}
+
+// Título + letra sin acordes, en minúsculas, sin acentos y con un espacio entre palabras.
+function hymnSearchText(hymn) {
+  const key = `${hymn.number}|${hymn.title}|${hymn.fixed ? "f" : ""}`;
+  if (hymnSearchTextCache.has(key)) return hymnSearchTextCache.get(key);
+  const lyrics = String(getHymnText(hymn) || "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\{[^}]*\}/g, " ");
+  const text = ` ${normalize(`${hymn.title}\n${lyrics}`).replace(/[^a-z0-9]+/g, " ").trim()} `;
+  hymnSearchTextCache.set(key, text);
+  return text;
+}
+
+function parseKeywords(value) {
+  return String(value || "")
+    .split(/[,;\n]+/)
+    .map((part) => {
+      const prefix = part.trim().endsWith("*");
+      const term = normalize(part).replace(/[^a-z0-9]+/g, " ").trim();
+      return term ? { term, prefix } : null;
+    })
+    .filter(Boolean);
+}
+
+function textHasKeyword(text, keywords) {
+  return keywords.some(({ term, prefix }) => text.includes(prefix ? ` ${term}` : ` ${term} `));
+}
+
+function computeCategoryNumbers(category) {
+  const keywords = parseKeywords(category.keywords);
+  const include = new Set(category.include);
+  const exclude = new Set(category.exclude);
+  const result = new Set();
+  hymns.forEach((hymn) => {
+    if (exclude.has(hymn.number)) return;
+    if (include.has(hymn.number) || (keywords.length && textHasKeyword(hymnSearchText(hymn), keywords))) {
+      result.add(hymn.number);
+    }
+  });
+  return result;
+}
+
+function categoryNumbers(category) {
+  const key = `${category.id}|${category.keywords}|${category.include.join()}|${category.exclude.join()}|${hymns.length}`;
+  const cached = categoryNumbersCache.get(category.id);
+  if (cached?.key === key) return cached.numbers;
+  const numbers = computeCategoryNumbers(category);
+  categoryNumbersCache.set(category.id, { key, numbers });
+  return numbers;
+}
+
+function matchesCatalogCategory(hymn) {
+  if (!catalogCategory) return true;
+  const category = activeCategories().find((entry) => entry.id === catalogCategory);
+  return !category || categoryNumbers(category).has(hymn.number);
+}
+
+function renderCategoryChip() {
+  const category = activeCategories().find((entry) => entry.id === catalogCategory);
+  if (catalogCategory && !category) catalogCategory = "";
+  elements.categoryChip.classList.toggle("active", Boolean(category));
+  elements.categoryChip.textContent = category ? `${category.name} ▾` : "Categorías ▾";
+  elements.categoryChip.setAttribute("aria-label", category ? `Categoría: ${category.name}. Cambiar` : "Elegir una categoría");
+}
+
+function setCatalogCategory(id) {
+  catalogCategory = id;
+  renderCategoryChip();
+  refreshCatalog();
+  window.scrollTo({ top: 0 });
+}
+
+function openCategoryPicker() {
+  openSheet("Categorías", (body) => {
+    if (catalogCategory) {
+      body.appendChild(sheetAction("Ver todas las alabanzas", () => {
+        closeSheet();
+        setCatalogCategory("");
+      }));
+    }
+    activeCategories().forEach((category) => {
+      const count = categoryNumbers(category).size;
+      const action = sheetAction(category.name, () => {
+        closeSheet();
+        setCatalogCategory(category.id);
+      }, { hint: `${count} alabanza${count === 1 ? "" : "s"}` });
+      if (category.id === catalogCategory) action.classList.add("current");
+      body.appendChild(action);
+    });
+    const note = document.createElement("p");
+    note.className = "sheet-note";
+    note.textContent = getAdminPin()
+      ? "Las alabanzas entran solas según las palabras de su letra, también las nuevas."
+      : "Las alabanzas entran solas según las palabras de su letra, también las nuevas. El administrador puede ajustarlas.";
+    body.appendChild(note);
+    if (getAdminPin()) {
+      body.appendChild(sheetButtons(["Editar categorías", "secondary-dark", () => openCategoryEditorList()]));
+    }
+  });
+}
+
+function openCategoryEditorList() {
+  openSheet("Editar categorías", (body) => {
+    if (usingDefaultCategories()) {
+      const note = document.createElement("p");
+      note.className = "sheet-note";
+      note.textContent = "Estas son las categorías sugeridas. En cuanto guardes un cambio, quedan guardadas para todos.";
+      body.appendChild(note);
+    }
+    activeCategories().forEach((category) => {
+      const count = categoryNumbers(category).size;
+      body.appendChild(sheetAction(category.name, () => openCategoryForm(category), {
+        hint: `${count} alabanza${count === 1 ? "" : "s"} · ${category.keywords || "sin palabras clave"}`
+      }));
+    });
+    body.appendChild(sheetButtons(["+ Nueva categoría", "primary", () => openCategoryForm(null)]));
+  });
+}
+
+function slugify(text) {
+  return normalize(text).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "categoria";
+}
+
+// Guarda las sugeridas en el servidor la primera vez que el administrador cambia algo.
+async function ensureCategoriesSeeded() {
+  if (!usingDefaultCategories()) return true;
+  for (const category of DEFAULT_CATEGORIES) {
+    const saved = await callSharedApi("PUT", `/categories/${category.id}`, category);
+    if (!saved) return false;
+  }
+  categories = DEFAULT_CATEGORIES.map((category) => ({ ...category }));
+  persistCategories();
+  return true;
+}
+
+function persistCategories() {
+  writeSetting(STORAGE_KEYS.categories, JSON.stringify(categories));
+  invalidateCategoryCache();
+}
+
+function openCategoryForm(existing) {
+  const draft = existing
+    ? { ...existing, include: [...existing.include], exclude: [...existing.exclude] }
+    : { id: "", name: "", keywords: "", include: [], exclude: [], sort: activeCategories().length };
+
+  openSheet(existing ? `Categoría · ${existing.name}` : "Nueva categoría", (body) => {
+    const name = makeInput("text", { value: draft.name, maxLength: 40, placeholder: "Ej.: Santa Cena" });
+    const keywords = makeInput("textarea", { value: draft.keywords, maxLength: 800, placeholder: "Ej.: cena, sangre, cruz, cordero, crucific*" });
+    keywords.rows = 3;
+    const help = document.createElement("p");
+    help.className = "sheet-note";
+    help.textContent = "Sepáralas con comas. Se buscan en el título y la letra. Termina una palabra en * para incluir las que empiezan así (ador* → adorar, adoro, adoramos).";
+
+    const summary = document.createElement("p");
+    summary.className = "category-summary";
+    const members = document.createElement("div");
+    members.className = "category-members";
+    const excludedBox = document.createElement("div");
+    excludedBox.className = "category-members";
+
+    const search = makeInput("search", { placeholder: "Agregar una alabanza a mano: número o nombre" });
+    search.className = "sheet-text-input";
+    const results = document.createElement("div");
+    results.className = "list-search-results hidden";
+
+    const chip = (hymn, label, onClick, extraClass = "") => {
+      const row = document.createElement("div");
+      row.className = `category-member ${extraClass}`;
+      row.innerHTML = `<span>${hymn.number}. ${escapeHtml(hymn.title)}</span>`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", onClick);
+      row.appendChild(button);
+      return row;
+    };
+
+    const refresh = () => {
+      draft.keywords = keywords.value;
+      const numbers = computeCategoryNumbers(draft);
+      const list = hymns.filter((hymn) => numbers.has(hymn.number));
+      summary.textContent = `${list.length} alabanza${list.length === 1 ? "" : "s"} en esta categoría`;
+      members.replaceChildren(...list.slice(0, 80).map((hymn) => chip(hymn, "Sacar", () => {
+        draft.include = draft.include.filter((n) => n !== hymn.number);
+        if (!draft.exclude.includes(hymn.number)) draft.exclude.push(hymn.number);
+        refresh();
+      }, draft.include.includes(hymn.number) ? "manual" : "")));
+      if (list.length > 80) {
+        const more = document.createElement("p");
+        more.className = "sheet-note";
+        more.textContent = `… y ${list.length - 80} más.`;
+        members.appendChild(more);
+      }
+      const excluded = hymns.filter((hymn) => draft.exclude.includes(hymn.number));
+      excludedBox.replaceChildren();
+      if (excluded.length) {
+        const title = document.createElement("h4");
+        title.className = "category-subtitle";
+        title.textContent = "Sacadas a mano";
+        excludedBox.append(title, ...excluded.map((hymn) => chip(hymn, "Volver a poner", () => {
+          draft.exclude = draft.exclude.filter((n) => n !== hymn.number);
+          refresh();
+        }, "excluded")));
+      }
+    };
+
+    let timer = null;
+    keywords.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 250);
+    });
+    search.addEventListener("input", () => {
+      const query = normalize(search.value.trim());
+      if (!query) {
+        results.classList.add("hidden");
+        results.replaceChildren();
+        return;
+      }
+      const numbers = computeCategoryNumbers(draft);
+      const matches = hymns.filter((hymn) =>
+        String(hymn.number).startsWith(query) || normalize(hymn.title).includes(query)
+      ).slice(0, 6);
+      results.classList.remove("hidden");
+      results.replaceChildren(...matches.map((hymn) => {
+        const inside = numbers.has(hymn.number);
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = `list-search-row${inside ? " added" : ""}`;
+        row.disabled = inside;
+        row.innerHTML = `<span class="hymn-number">${hymn.number}</span><span class="list-search-copy"><strong>${escapeHtml(hymn.title)}</strong></span><span class="list-search-add">${inside ? "✓ Ya está" : "+ Agregar"}</span>`;
+        row.addEventListener("click", () => {
+          draft.exclude = draft.exclude.filter((n) => n !== hymn.number);
+          if (!draft.include.includes(hymn.number)) draft.include.push(hymn.number);
+          search.value = "";
+          results.classList.add("hidden");
+          refresh();
+        });
+        return row;
+      }));
+    });
+
+    const save = async () => {
+      const cleanName = name.value.trim();
+      if (!cleanName) {
+        showToast("Escribe el nombre de la categoría.");
+        return;
+      }
+      if (!(await ensureCategoriesSeeded())) return;
+      const id = draft.id || `${slugify(cleanName)}-${Math.random().toString(36).slice(2, 6)}`;
+      const payload = { id, name: cleanName, keywords: keywords.value.trim(), include: draft.include, exclude: draft.exclude, sort: draft.sort };
+      const saved = await callSharedApi("PUT", `/categories/${id}`, payload);
+      if (!saved) return;
+      const index = categories.findIndex((entry) => entry.id === id);
+      if (index >= 0) categories[index] = sanitizeCategory(payload);
+      else categories.push(sanitizeCategory(payload));
+      persistCategories();
+      renderCategoryChip();
+      refreshCatalog();
+      closeSheet();
+      showToast(`Categoría “${cleanName}” guardada para todos.`);
+    };
+
+    const remove = async () => {
+      if (!confirm(`¿Borrar la categoría “${existing.name}” para todos? Las alabanzas no se borran.`)) return;
+      if (!(await ensureCategoriesSeeded())) return;
+      const deleted = await callSharedApi("DELETE", `/categories/${existing.id}`);
+      if (!deleted) return;
+      categories = categories.filter((entry) => entry.id !== existing.id);
+      if (catalogCategory === existing.id) catalogCategory = "";
+      persistCategories();
+      renderCategoryChip();
+      refreshCatalog();
+      closeSheet();
+      showToast("Categoría borrada.");
+    };
+
+    body.append(
+      sheetField("Nombre", name),
+      sheetField("Palabras clave", keywords),
+      help,
+      sheetButtons(
+        ["Guardar para todos", "primary", save],
+        ...(existing ? [["Borrar categoría", "danger", remove]] : [])
+      ),
+      summary,
+      search,
+      results,
+      members,
+      excludedBox
+    );
+    refresh();
+  });
+}
+
 async function init() {
   persistLists();
   wireEvents();
@@ -2458,9 +2517,8 @@ async function init() {
     renderCatalog(hymns);
     renderListManager();
 
-    const liveCode = liveCodeFromHash();
-    if (liveCode) await joinLive(liveCode);
-    else restoreLiveSession();
+    // El modo director ahora vive solo en los grupos (se limpia lo que quedó de la versión anterior).
+    try { localStorage.removeItem(STORAGE_KEYS.live); } catch { /* nada */ }
     renderLiveUi();
 
     connectAllGroups();
@@ -2508,6 +2566,9 @@ function wireEvents() {
     renderCatalog(filtered);
   });
 
+  elements.categoryChip.addEventListener("click", openCategoryPicker);
+  renderCategoryChip();
+
   elements.catalogFilters.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-filter]");
     if (!chip) return;
@@ -2535,9 +2596,6 @@ function wireEvents() {
   elements.backToListsButton.addEventListener("click", closeListDetail);
   elements.listMenuButton.addEventListener("click", openListMenu);
   elements.playListButton.addEventListener("click", playActiveList);
-  elements.directListButton.addEventListener("click", directActiveList);
-  elements.startLiveButton.addEventListener("click", liveCardPrimary);
-  elements.joinLiveButton.addEventListener("click", liveCardSecondary);
   elements.liveBarAction.addEventListener("click", () => {
     if (liveSession?.role === "director") openLiveInvite();
     else showLiveNow();
@@ -2696,7 +2754,6 @@ function wireEvents() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
-    reconnectLiveIfNeeded();
     reconnectGroupsIfNeeded();
     if (hymns.length) refreshSharedSongsAndRender();
   });
@@ -2778,7 +2835,6 @@ function wireEvents() {
 
   window.addEventListener("online", () => {
     updateConnectionState();
-    reconnectLiveIfNeeded();
     reconnectGroupsIfNeeded();
     if (hymns.length) refreshSharedSongsAndRender();
   });
@@ -3852,6 +3908,16 @@ async function refreshSharedSongs({ timeoutMs = 8000 } = {}) {
       preferFlats: Boolean(f.preferFlats),
       cho: String(f.cho || "")
     }));
+    const serverCategories = Array.isArray(data.categories)
+      ? data.categories.map(sanitizeCategory).filter((category) => category.id)
+      : null;
+    const categoriesChanged = Boolean(serverCategories) && JSON.stringify(serverCategories) !== JSON.stringify(categories);
+    if (categoriesChanged) {
+      categories = serverCategories;
+      writeSetting(STORAGE_KEYS.categories, JSON.stringify(serverCategories));
+      invalidateCategoryCache();
+      renderCategoryChip();
+    }
     const songsChanged = JSON.stringify(songs) !== JSON.stringify(sharedSongs);
     const fixesChanged = JSON.stringify(fixes) !== JSON.stringify(originalFixes);
     if (songsChanged) applyNumberChanges(sharedSongs, songs);
@@ -3860,7 +3926,8 @@ async function refreshSharedSongs({ timeoutMs = 8000 } = {}) {
     sharedSongsFromServer = true;
     writeSetting(STORAGE_KEYS.sharedSongs, JSON.stringify(songs));
     writeSetting(STORAGE_KEYS.originalFixes, JSON.stringify(fixes));
-    return songsChanged || fixesChanged;
+    if (songsChanged || fixesChanged) invalidateCategoryCache();
+    return songsChanged || fixesChanged || categoriesChanged;
   } catch (error) {
     console.warn("No se pudieron actualizar las alabanzas publicadas:", error);
     return false;
@@ -4907,6 +4974,7 @@ function switchView(view) {
 // ---------- Filtros del catálogo ----------
 
 function matchesCatalogFilter(hymn) {
+  if (!matchesCatalogCategory(hymn)) return false;
   if (catalogFilter === "originales") return !hymn.custom && !hymn.shared;
   if (catalogFilter === "nuevas") return Boolean(hymn.shared);
   if (catalogFilter === "mias") return Boolean(hymn.custom);

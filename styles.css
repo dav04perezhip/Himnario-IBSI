@@ -2544,7 +2544,7 @@ body {
 
 .list-hero-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
 
@@ -3452,6 +3452,78 @@ body.live-on .page-viewport {
   .tab {
     font-size: 0.7rem;
   }
+}
+
+
+/* --- v3.17: categorías --- */
+.category-chip {
+  border-style: dashed;
+}
+
+.category-chip.active {
+  border-style: solid;
+}
+
+.sheet-action.current {
+  outline: 2px solid var(--primary-text);
+}
+
+.category-summary {
+  margin: 0.6rem 0 0.2rem;
+  font-weight: 800;
+}
+
+.category-members {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.category-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.4rem 0.35rem 0.7rem;
+  border-radius: 0.6rem;
+  background: var(--surface-soft);
+  font-size: 0.88rem;
+}
+
+.category-member span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.category-member.manual span::after {
+  content: " · a mano";
+  color: var(--muted);
+}
+
+.category-member.excluded span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.category-member button {
+  flex: 0 0 auto;
+  min-height: 2rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.category-subtitle {
+  margin: 0.8rem 0 0.2rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 /* ---------- Tema oscuro elegido a mano (Ajustes → Tema) ---------- */

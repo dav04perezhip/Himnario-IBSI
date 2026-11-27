@@ -18,10 +18,10 @@
   <meta name="twitter:title" content="Himnario IBSI">
   <meta name="twitter:description" content="Abre y guarda un listado compartido de alabanzas.">
 
-  <link rel="manifest" href="manifest.webmanifest?v=3.16">
+  <link rel="manifest" href="manifest.webmanifest?v=3.17">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="icon" href="assets/icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=3.16">
+  <link rel="stylesheet" href="styles.css?v=3.17">
   <script>
     // Tema elegido en Ajustes (se aplica antes de pintar para que no parpadee).
     try {
@@ -80,6 +80,7 @@
         <button type="button" class="chip" data-filter="originales">Originales</button>
         <button type="button" class="chip" data-filter="nuevas">Nuevas</button>
         <button type="button" class="chip hidden" data-filter="mias">En este teléfono</button>
+        <button type="button" id="categoryChip" class="chip category-chip">Categorías ▾</button>
       </div>
 
       <div id="hymnGrid" class="hymn-grid" aria-live="polite"></div>
@@ -114,18 +115,6 @@
             <small>Alabanzas</small>
           </div>
         </div>
-
-        <section id="liveCard" class="live-card" aria-labelledby="liveCardTitle">
-          <span class="live-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg></span>
-          <div class="live-card-copy">
-            <h3 id="liveCardTitle">Modo director</h3>
-            <p id="liveCardText">Tú cambias la alabanza y el tono, y a todos los músicos les cambia al mismo tiempo.</p>
-          </div>
-          <div id="liveCardActions" class="live-card-actions">
-            <button id="startLiveButton" class="primary compact" type="button">Dirigir</button>
-            <button id="joinLiveButton" class="secondary-dark compact" type="button">Unirme con código</button>
-          </div>
-        </section>
 
         <div id="listsFilter" class="segmented list-filter" role="radiogroup" aria-label="Mostrar listados">
           <button type="button" role="radio" data-list-filter="upcoming" class="active" aria-checked="true">Próximos</button>
@@ -163,7 +152,6 @@
           <p id="activeListNote" class="list-general-note hidden"></p>
           <div class="list-hero-actions">
             <button id="playListButton" class="primary" type="button">▶ Empezar</button>
-            <button id="directListButton" class="live-button" type="button">Dirigir</button>
             <button id="shareListButton" class="share-button" type="button">Compartir</button>
           </div>
         </div>
@@ -267,7 +255,7 @@
         <h3>Acerca de</h3>
         <div class="setting-row">
           <div>
-            <strong class="eyebrow-version">Versión 3.16</strong>
+            <strong class="eyebrow-version">Versión 3.17</strong>
             <p>Las actualizaciones se instalan solas al abrir la app con internet.</p>
           </div>
           <span id="connectionState" class="status-pill">Comprobando conexión…</span>
@@ -436,8 +424,8 @@ Majestad, adora a su majestad"></textarea>
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="chordpro.js?v=3.16" defer></script>
-  <script src="tips.js?v=3.16" defer></script>
-  <script src="app.js?v=3.16" defer></script>
+  <script src="chordpro.js?v=3.17" defer></script>
+  <script src="tips.js?v=3.17" defer></script>
+  <script src="app.js?v=3.17" defer></script>
 </body>
 </html>
