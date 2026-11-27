@@ -3526,6 +3526,166 @@ body.live-on .page-viewport {
   text-transform: uppercase;
 }
 
+
+/* --- v3.19: señales del director --- */
+.viewer {
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+}
+
+.viewer > .signal-bar { grid-row: 6; }
+
+.signal-bar {
+  display: none;
+  gap: 0.4rem;
+  padding: 0.5rem 0.6rem max(0.5rem, env(safe-area-inset-bottom));
+  overflow-x: auto;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  scrollbar-width: none;
+}
+
+.signal-bar::-webkit-scrollbar {
+  display: none;
+}
+
+body.directing .signal-bar {
+  display: flex;
+}
+
+.signal-chip {
+  flex: 0 0 auto;
+  min-height: 2.6rem;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 0.8rem;
+  color: var(--text);
+  background: var(--surface-soft);
+  font-size: 0.9rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.signal-chip:active {
+  transform: scale(0.96);
+}
+
+.signal-chip.kind-part { border-color: color-mix(in srgb, var(--tile-blue) 45%, var(--border)); color: var(--tile-blue); }
+.signal-chip.kind-play { border-color: color-mix(in srgb, var(--tile-amber) 45%, var(--border)); color: var(--tile-amber); }
+.signal-chip.kind-alert { border-color: color-mix(in srgb, var(--live) 45%, var(--border)); color: var(--live); }
+
+/* Las partes de la letra se pueden tocar cuando diriges */
+body.directing .cs-section {
+  cursor: pointer;
+  outline: 1px dashed currentColor;
+  outline-offset: 2px;
+}
+
+body.directing .cs-section::after {
+  content: " ↗";
+  font-size: 0.85em;
+}
+
+.cs-stanza.signal-highlight {
+  animation: signal-flash 3.5s ease;
+  border-radius: 0.5rem;
+}
+
+@keyframes signal-flash {
+  0%, 60% { background: color-mix(in srgb, var(--accent) 30%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 30%, transparent); }
+  100% { background: transparent; box-shadow: none; }
+}
+
+/* Aviso grande para los músicos */
+.signal-banner {
+  position: absolute;
+  left: 50%;
+  z-index: 20;
+  display: grid;
+  justify-items: center;
+  gap: 0.1rem;
+  width: min(calc(100% - 1.5rem), 30rem);
+  padding: 0.9rem 1rem;
+  border: 0;
+  border-radius: 1.1rem;
+  color: #fff;
+  background: #2f5fb3;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+  transform: translateX(-50%);
+  transition: all 0.25s ease;
+  animation: signal-in 0.25s ease;
+}
+
+.signal-banner.hidden {
+  display: none;
+}
+
+.signal-banner small {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.signal-banner strong {
+  font-size: clamp(1.6rem, 8vw, 2.6rem);
+  line-height: 1.1;
+  text-align: center;
+}
+
+.signal-banner.kind-play { background: #a8620e; }
+.signal-banner.kind-alert { background: #b42626; }
+.signal-banner.kind-text { background: #3d3f8f; }
+.signal-banner.kind-section { background: #1d6a64; }
+
+/* Después de unos segundos queda pequeño en la esquina */
+.signal-banner.mini {
+  left: auto;
+  right: 0.6rem;
+  width: auto;
+  max-width: 60%;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  transform: none;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+  opacity: 0.92;
+}
+
+.signal-banner.mini small {
+  display: none;
+}
+
+.signal-banner.mini strong {
+  overflow: hidden;
+  font-size: 0.9rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes signal-in {
+  from { opacity: 0; transform: translateX(-50%) scale(0.9); }
+}
+
+.toggle-row {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+
+.toggle-row input {
+  flex: 0 0 auto;
+  width: 1.4rem;
+  height: 1.4rem;
+  accent-color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signal-banner,
+  .cs-stanza.signal-highlight {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* ---------- Tema oscuro elegido a mano (Ajustes → Tema) ---------- */
   :root[data-theme="dark"] {
     --background: #111817;

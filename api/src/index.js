@@ -594,7 +594,9 @@ export class GroupRoom extends DurableObject {
 
   liveForClient() {
     const live = this.data.live;
-    return live ? { startedAt: live.startedAt, directorId: live.directorId, state: live.state || null } : null;
+    return live
+      ? { startedAt: live.startedAt, directorId: live.directorId, state: live.state || null, signal: live.signal || null }
+      : null;
   }
 
   snapshot(memberId) {
@@ -785,6 +787,25 @@ export class GroupRoom extends DurableObject {
         data.live.state = state;
         await this.save("live");
         this.broadcast({ type: "live-state", state }, ws);
+        return;
+      }
+      case "live:signal": {
+        // Señal del director ("Coro", "Última vez", "Ir a: Estrofa 2"...). Se pasa a todos al instante.
+        if (!att.director || !data.live) return;
+        const raw = msg.signal || {};
+        const kinds = ["part", "play", "alert", "text", "section"];
+        const signal = {
+          id: crypto.randomUUID().slice(0, 8),
+          kind: kinds.includes(raw.kind) ? raw.kind : "text",
+          label: cleanText(raw.label, 60).trim(),
+          hymn: cleanInt(raw.hymn, 0, 99999, 0) || null,
+          section: Number.isInteger(raw.section) && raw.section >= 0 && raw.section < 300 ? raw.section : null,
+          at: Date.now()
+        };
+        if (!signal.label) return;
+        data.live.signal = signal;
+        await this.save("live");
+        this.broadcast({ type: "live-signal", signal }, ws);
         return;
       }
       case "live:stop":

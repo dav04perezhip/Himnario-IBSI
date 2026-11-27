@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.18";
+const APP_VERSION = "3.19";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -40,7 +40,8 @@ const STORAGE_KEYS = {
   groups: "ibsi-groups-v1",
   device: "ibsi-device-v1",
   myName: "ibsi-my-name-v1",
-  categories: "ibsi-categories-cache-v1"
+  categories: "ibsi-categories-cache-v1",
+  signalVibrate: "ibsi-signal-vibrate-v1"
 };
 
 const SHARP_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -195,7 +196,10 @@ const elements = {
   groupsView: document.querySelector("#groupsView"),
   groupsBody: document.querySelector("#groupsBody"),
   groupsTabBadge: document.querySelector("#groupsTabBadge"),
-  categoryChip: document.querySelector("#categoryChip")
+  categoryChip: document.querySelector("#categoryChip"),
+  signalBar: document.querySelector("#signalBar"),
+  signalBanner: document.querySelector("#signalBanner"),
+  signalVibrateToggle: document.querySelector("#signalVibrateToggle")
 };
 
 // ---------- Tono y notas de cada alabanza dentro de un listado ----------
@@ -592,6 +596,7 @@ function renderLiveUi() {
   const session = liveSession;
   const active = Boolean(session);
   document.body.classList.toggle("live-on", active);
+  document.body.classList.toggle("directing", active && session.role === "director");
   elements.liveBar.classList.toggle("hidden", !active);
   elements.liveBar.classList.toggle("offline", active && session.status !== "online");
 
@@ -1159,6 +1164,11 @@ function handleGroupMessage(conn, message) {
       group.live = null;
       syncGroupLive(code);
       return;
+    case "live-signal":
+      if (!group?.live) return;
+      group.live.signal = message.signal;
+      if (followingGroup(code)) receiveSignal(message.signal);
+      return;
     case "removed":
       removeGroupLocally(code, "El administrador te quitó del grupo.");
       return;
@@ -1235,6 +1245,7 @@ function syncGroupLive(code) {
   liveSession.listeners = groupListeners(group);
   if (live.state) applyLiveState(live.state);
   else renderLiveUi();
+  showRecentSignal(live);
   renderGroups();
 }
 
@@ -2504,6 +2515,141 @@ function openCategoryForm(existing) {
   });
 }
 
+// ---------- Señales del director ----------
+//
+// El director toca una señal ("Coro", "Última vez"…) o una parte de la letra (CORO, ESTROFA 2) y a los
+// músicos les aparece un aviso grande encima de la letra; con una parte, además se les mueve la pantalla.
+
+const DIRECTOR_SIGNALS = [
+  { kind: "part", label: "Estrofa" },
+  { kind: "part", label: "Coro" },
+  { kind: "part", label: "Pre-coro" },
+  { kind: "part", label: "Puente" },
+  { kind: "part", label: "Instrumental" },
+  { kind: "play", label: "Repetir" },
+  { kind: "play", label: "Suave" },
+  { kind: "play", label: "Fuerte" },
+  { kind: "play", label: "Solo voces" },
+  { kind: "play", label: "Solo piano" },
+  { kind: "alert", label: "Última vez" },
+  { kind: "alert", label: "Final" },
+  { kind: "alert", label: "Parar" },
+  { kind: "alert", label: "Subir tono" },
+  { kind: "alert", label: "Mírenme 👀" }
+];
+const SIGNAL_BIG_MS = 4000;
+const SIGNAL_RECENT_MS = 10000;
+let signalTimer = null;
+let lastSignalId = "";
+
+function renderSignalBar() {
+  const buttons = DIRECTOR_SIGNALS.map((signal, index) =>
+    `<button type="button" class="signal-chip kind-${signal.kind}" data-signal="${index}">${escapeHtml(signal.label)}</button>`
+  ).join("");
+  elements.signalBar.innerHTML = `${buttons}<button type="button" class="signal-chip kind-text" data-signal="text">✎ Escribir…</button>`;
+}
+
+function onSignalBarClick(event) {
+  const button = event.target.closest("[data-signal]");
+  if (!button) return;
+  if (button.dataset.signal === "text") {
+    openSignalTextSheet();
+    return;
+  }
+  const signal = DIRECTOR_SIGNALS[Number(button.dataset.signal)];
+  if (signal) sendSignal(signal);
+}
+
+function openSignalTextSheet() {
+  openSheet("Mensaje para los músicos", (body) => {
+    const input = makeInput("text", { maxLength: 60, placeholder: "Ej.: Coro 2 veces · Esperen la oración" });
+    input.className = "sheet-text-input";
+    const send = () => {
+      const text = input.value.trim();
+      if (!text) return;
+      closeSheet();
+      sendSignal({ kind: "text", label: text });
+    };
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter") send(); });
+    body.append(input, sheetButtons(["Enviar a todos", "primary", send]));
+  });
+}
+
+function sendSignal(signal) {
+  if (liveSession?.role !== "director" || !currentHymn) return;
+  const payload = { ...signal, hymn: currentHymn.number };
+  if (!groupSend(liveSession.group, { type: "live:signal", signal: payload })) return;
+  showSignal({ ...payload, at: Date.now() }, { own: true });
+  if (signal.kind === "section") highlightSection(signal.section);
+}
+
+// El director toca la etiqueta de una parte de la letra (CORO, ESTROFA 2…).
+function onSheetClick(event) {
+  if (liveSession?.role !== "director") return;
+  const label = event.target.closest(".cs-section");
+  if (!label) return;
+  const stanzas = [...elements.transposedSheet.querySelectorAll(".chord-sheet-body > .cs-stanza")];
+  const index = stanzas.indexOf(label.closest(".cs-stanza"));
+  if (index < 0) return;
+  sendSignal({ kind: "section", label: label.textContent.trim(), section: index });
+}
+
+function receiveSignal(signal) {
+  if (!signal || signal.id === lastSignalId) return;
+  lastSignalId = signal.id;
+  if (readSetting(STORAGE_KEYS.signalVibrate, "1") === "1" && navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  if (elements.viewer.classList.contains("hidden")) {
+    showToast(`Señal del director: ${signal.label}`);
+    return;
+  }
+  showSignal(signal);
+  if (signal.kind === "section" && (!signal.hymn || signal.hymn === currentHymn?.number)) {
+    jumpToSection(signal.section);
+  }
+}
+
+function showSignal(signal, { own = false } = {}) {
+  const banner = elements.signalBanner;
+  const caption = own ? "Enviaste" : signal.kind === "section" ? "Vamos a" : "Director";
+  banner.className = `signal-banner kind-${signal.kind}`;
+  banner.innerHTML = `<small>${caption}</small><strong>${escapeHtml(signal.label)}</strong>`;
+  banner.style.top = `${elements.pageViewport.offsetTop + 10}px`;
+  clearTimeout(signalTimer);
+  // Grande unos segundos y después queda pequeño en la esquina hasta la siguiente señal.
+  signalTimer = setTimeout(() => banner.classList.add("mini"), own ? 1500 : SIGNAL_BIG_MS);
+}
+
+function hideSignal() {
+  clearTimeout(signalTimer);
+  elements.signalBanner.className = "signal-banner hidden";
+}
+
+function highlightSection(index) {
+  const stanza = elements.transposedSheet.querySelectorAll(".chord-sheet-body > .cs-stanza")[index];
+  if (!stanza) return null;
+  stanza.classList.remove("signal-highlight");
+  void stanza.offsetWidth; // reinicia la animación
+  stanza.classList.add("signal-highlight");
+  setTimeout(() => stanza.classList.remove("signal-highlight"), 3500);
+  return stanza;
+}
+
+function jumpToSection(index) {
+  const stanza = highlightSection(index);
+  if (!stanza) return;
+  const viewport = elements.pageViewport;
+  const top = stanza.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop - 90;
+  viewport.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+}
+
+// Al conectarse tarde o recargar: mostrar la última señal si fue hace muy poco.
+function showRecentSignal(live) {
+  const signal = live?.signal;
+  if (!signal || Date.now() - Number(signal.at) > SIGNAL_RECENT_MS) return;
+  if (signal.hymn && signal.hymn !== live.state?.hymn) return;
+  receiveSignal(signal);
+}
+
 async function init() {
   persistLists();
   wireEvents();
@@ -2579,6 +2725,14 @@ function wireEvents() {
   });
 
   elements.categoryChip.addEventListener("click", openCategoryPicker);
+  renderSignalBar();
+  elements.signalBar.addEventListener("click", onSignalBarClick);
+  elements.transposedSheet.addEventListener("click", onSheetClick);
+  elements.signalBanner.addEventListener("click", () => elements.signalBanner.classList.toggle("mini"));
+  elements.signalVibrateToggle.checked = readSetting(STORAGE_KEYS.signalVibrate, "1") === "1";
+  elements.signalVibrateToggle.addEventListener("change", () => {
+    writeSetting(STORAGE_KEYS.signalVibrate, elements.signalVibrateToggle.checked ? "1" : "0");
+  });
   renderCategoryChip();
 
   elements.catalogFilters.addEventListener("click", (event) => {
@@ -3228,6 +3382,7 @@ function openViewer(number, context = { source: "catalog", listId: null }) {
   }
 
   viewerContext = resolvedContext;
+  if (currentHymn?.number !== hymn.number) hideSignal();
   currentHymn = hymn;
 
   const contextList = getViewerList();
@@ -3259,6 +3414,7 @@ function closeViewer() {
   elements.transposedSheet.replaceChildren();
   document.body.style.overflow = "";
   document.body.classList.remove("viewer-open");
+  hideSignal();
   currentHymn = null;
   viewerContext = { source: "catalog", listId: null };
   swipeStart = null;
