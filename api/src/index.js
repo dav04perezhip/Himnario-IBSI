@@ -789,7 +789,7 @@ export class GroupRoom extends DurableObject {
       }
       case "live:stop":
         if (!att.director) return;
-        return this.endLive(ws);
+        return this.endLive(); // también se avisa al que dirigía (antes se quedaba "en vivo")
       case "member:role": {
         // Solo el creador pone o quita administradores (máximo 3 además de él).
         if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede cambiar los administradores." });

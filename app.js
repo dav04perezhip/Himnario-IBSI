@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.17";
+const APP_VERSION = "3.18";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -541,6 +541,8 @@ function stopLive({ silent = false } = {}) {
       conn.directing = false;
     }
     groupSend(session.group, { type: "live:stop" }, { quiet: true });
+    const directedGroup = getGroup(session.group);
+    if (directedGroup) directedGroup.live = null;
   } else {
     // Deja de seguir solo esta vez: si el director vuelve a dirigir, se une otra vez.
     groupUnfollowed[session.group] = getGroup(session.group)?.live?.startedAt || 0;
@@ -1352,6 +1354,11 @@ function renderGroups() {
   const body = elements.groupsBody;
   const oldSearch = body.querySelector("#groupSearchInput");
   const keep = oldSearch ? { value: oldSearch.value, focused: document.activeElement === oldSearch } : null;
+  // Si es la misma pantalla (llegó un cambio), se conserva dónde estaba la persona.
+  const screenKey = `${groupScreen.code}|${groupScreen.listId}|${groupScreen.tab}`;
+  const sameScreen = body.dataset.screen === screenKey;
+  const scrollY = window.scrollY;
+  body.style.minHeight = sameScreen ? `${body.offsetHeight}px` : "";
 
   let group = groupScreen.code ? getGroup(groupScreen.code) : null;
   if (groupScreen.code && !group) groupScreen = { code: null, listId: null, tab: "lists" };
@@ -1371,8 +1378,13 @@ function renderGroups() {
     if (keep) {
       search.value = keep.value;
       renderGroupSearch();
-      if (keep.focused) search.focus();
+      if (keep.focused) search.focus({ preventScroll: true });
     }
+  }
+  body.dataset.screen = screenKey;
+  if (sameScreen) {
+    window.scrollTo({ top: scrollY });
+    body.style.minHeight = "";
   }
 }
 
@@ -1637,21 +1649,21 @@ function groupListHtml(group, list) {
       <button type="button" class="primary" data-action="group-play" ${list.items.length ? "" : "disabled"}>▶ Empezar</button>
       ${admin ? `<button type="button" class="live-button" data-action="group-direct-list" ${online && list.items.length ? "" : "disabled"}>${directingGroup(group.code) ? "● Dirigiendo" : "Dirigir"}</button>` : ""}
     </div>
+    <div class="list-search add-card">
+      <h4>Agregar alabanzas</h4>
+      <label class="search-box">
+        <span class="sr-only">Buscar alabanza para agregar</span>
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="groupSearchInput" type="search" placeholder="Número, nombre o artista" autocomplete="off">
+      </label>
+      <div id="groupSearchResults" class="list-search-results hidden" aria-live="polite"></div>
+    </div>
     <div class="setlist-heading">
       <h4>Alabanzas <span class="count-pill">${list.items.length}</span></h4>
       <p class="save-status">${online ? "Los cambios les llegan a todos." : "Sin conexión: no se pueden hacer cambios."}</p>
     </div>
     <div id="groupSetlistItems" class="setlist-items">${rows}</div>
-    ${list.items.length ? "" : '<p class="empty-state">Busca alabanzas aquí abajo para agregarlas.</p>'}
-      <div class="list-search add-card">
-        <h4>Agregar alabanzas</h4>
-        <label class="search-box">
-          <span class="sr-only">Buscar alabanza para agregar</span>
-          <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="groupSearchInput" type="search" placeholder="Número, nombre o artista" autocomplete="off">
-        </label>
-        <div id="groupSearchResults" class="list-search-results hidden" aria-live="polite"></div>
-      </div>
+    ${list.items.length ? "" : '<p class="empty-state">Busca alabanzas arriba para agregarlas.</p>'}
     ${admin ? "" : '<p class="group-hint">Puedes agregar alabanzas, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul. Solo el administrador quita alabanzas.</p>'}`;
 }
 
@@ -3154,7 +3166,7 @@ function addToActiveList(number) {
   persistLists();
   const searchHadFocus = document.activeElement === elements.listSearchInput;
   renderListManager();
-  if (searchHadFocus) elements.listSearchInput.focus();
+  if (searchHadFocus) elements.listSearchInput.focus({ preventScroll: true });
   updateViewerAddButton();
   showToast(`Agregada a “${displayListName(activeList)}”.`);
 }

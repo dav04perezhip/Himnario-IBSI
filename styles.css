@@ -2777,7 +2777,7 @@ body {
 }
 
 .add-card {
-  margin: 1rem 0 0;
+  margin: 0 0 1rem;
   padding: 0.9rem;
   border: 1px dashed var(--border);
   border-radius: var(--card-radius);
