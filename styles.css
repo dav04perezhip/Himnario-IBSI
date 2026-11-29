@@ -3574,15 +3574,15 @@ body.directing .signal-bar {
 .signal-chip.kind-alert { border-color: color-mix(in srgb, var(--live) 45%, var(--border)); color: var(--live); }
 
 /* Las partes de la letra se pueden tocar cuando diriges */
-body.directing .cs-section {
+/* Al dirigir, cada párrafo se puede tocar para llevar a todos ahí */
+body.directing .chord-sheet-body > .cs-stanza {
   cursor: pointer;
-  outline: 1px dashed currentColor;
-  outline-offset: 2px;
+  border-radius: 0.5rem;
+  transition: background 0.15s ease;
 }
 
-body.directing .cs-section::after {
-  content: " ↗";
-  font-size: 0.85em;
+body.directing .chord-sheet-body > .cs-stanza:active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .cs-stanza.signal-highlight {

@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.19";
+const APP_VERSION = "3.20";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -257,6 +257,7 @@ function updateViewerNote() {
 let sheetOpenedAt = 0;
 
 function openSheet(title, build) {
+  scheduleNavSync();
   sheetOpenedAt = Date.now();
   elements.actionSheetTitle.textContent = title;
   elements.actionSheetBody.replaceChildren();
@@ -267,6 +268,7 @@ function openSheet(title, build) {
 }
 
 function closeSheet() {
+  scheduleNavSync();
   elements.actionSheet.classList.add("hidden");
   elements.actionSheetBody.replaceChildren();
 }
@@ -291,6 +293,7 @@ let listDetailOpen = false;
 let listFilter = "upcoming";
 
 function openListDetail(listId, { expandDetails = false } = {}) {
+  scheduleNavSync();
   if (!savedLists.some((list) => list.id === listId)) return;
   activeListId = listId;
   listDetailOpen = true;
@@ -303,6 +306,7 @@ function openListDetail(listId, { expandDetails = false } = {}) {
 }
 
 function closeListDetail() {
+  scheduleNavSync();
   listDetailOpen = false;
   renderListManager();
   window.scrollTo({ top: 0 });
@@ -1275,7 +1279,7 @@ function startGroupDirecting(code, listId = null) {
     conn.directing = true;
     conn.stopRequested = false;
     if (liveSession && !(liveSession.kind === "group" && liveSession.group === code)) stopLive({ silent: true });
-    showToast("Estás dirigiendo: lo que abras les aparecerá a todos.");
+    showToast("Estás dirigiendo. Toca una parte de la letra para llevar a todos ahí.");
   }
   if (listId) {
     const list = groupViewerList(code, listId);
@@ -1357,6 +1361,7 @@ function updateGroupsTabBadge() {
 }
 
 function renderGroups() {
+  scheduleNavSync();
   updateGroupsTabBadge();
   if (dragState) {
     pendingGroupRender = true;
@@ -2584,14 +2589,34 @@ function sendSignal(signal) {
 }
 
 // El director toca la etiqueta de una parte de la letra (CORO, ESTROFA 2…).
+// El director toca cualquier parte de un párrafo (estrofa, coro…) y lleva a todos ahí.
+let lastSectionTap = { index: -1, at: 0 };
+
+function stanzaName(stanza) {
+  const label = stanza.querySelector(".cs-section")?.textContent.trim();
+  if (label) return label;
+  // Sin etiqueta: las primeras palabras de la letra.
+  const firstLine = stanza.querySelector(".cs-line:not(.chords-only)");
+  const words = (firstLine
+    ? [...firstLine.querySelectorAll(".cs-lyric")].map((part) => part.textContent).join("")
+    : stanza.textContent).trim();
+  const short = words.replace(/\s+/g, " ").slice(0, 28);
+  return `“${short}${words.length > 28 ? "…" : ""}”`;
+}
+
 function onSheetClick(event) {
   if (liveSession?.role !== "director") return;
-  const label = event.target.closest(".cs-section");
-  if (!label) return;
+  if (event.target.closest(".cs-tip, button, a")) return; // los consejos tienen su propio toque
+  if (window.getSelection && String(window.getSelection()).length) return;
+  const stanza = event.target.closest(".chord-sheet-body > .cs-stanza");
+  if (!stanza) return;
   const stanzas = [...elements.transposedSheet.querySelectorAll(".chord-sheet-body > .cs-stanza")];
-  const index = stanzas.indexOf(label.closest(".cs-stanza"));
+  const index = stanzas.indexOf(stanza);
   if (index < 0) return;
-  sendSignal({ kind: "section", label: label.textContent.trim(), section: index });
+  // Evitar mandar dos veces el mismo párrafo por un doble toque.
+  if (lastSectionTap.index === index && Date.now() - lastSectionTap.at < 800) return;
+  lastSectionTap = { index, at: Date.now() };
+  sendSignal({ kind: "section", label: stanzaName(stanza), section: index });
 }
 
 function receiveSignal(signal) {
@@ -2648,6 +2673,99 @@ function showRecentSignal(live) {
   if (!signal || Date.now() - Number(signal.at) > SIGNAL_RECENT_MS) return;
   if (signal.hymn && signal.hymn !== live.state?.hymn) return;
   receiveSignal(signal);
+}
+
+
+// ---------- Botón / gesto "Atrás" ----------
+//
+// Cada "Atrás" del teléfono cierra lo último que se abrió (ventanita, alabanza, listado, grupo…)
+// hasta llegar a Alabanzas; ahí, otro "Atrás" sale de la app. Se logra con una sola entrada extra
+// en el historial ("guardia") mientras la app no está en la pantalla principal.
+
+let navGuard = false;
+let ignoreNextPop = false;
+let navSyncQueued = false;
+// En iPhone con la app instalada no hay botón atrás: se desliza desde el borde izquierdo.
+const EDGE_BACK_ENABLED = window.navigator.standalone === true;
+const EDGE_WIDTH = 24;
+
+function isAtRoot() {
+  return !document.querySelector("#tipSheet") &&
+    !isSheetOpen() &&
+    elements.importerModal.classList.contains("hidden") &&
+    elements.sharedListModal.classList.contains("hidden") &&
+    elements.viewer.classList.contains("hidden") &&
+    elements.catalogView.classList.contains("active");
+}
+
+function scheduleNavSync() {
+  if (navSyncQueued) return;
+  navSyncQueued = true;
+  queueMicrotask(() => {
+    navSyncQueued = false;
+    syncNavGuard();
+  });
+}
+
+function syncNavGuard() {
+  const atRoot = isAtRoot();
+  if (!atRoot && !navGuard) {
+    history.pushState({ ibsiNav: true }, "");
+    navGuard = true;
+  } else if (atRoot && navGuard) {
+    // Se volvió a la principal con los botones de la app: quitar la guardia sin salir.
+    navGuard = false;
+    ignoreNextPop = true;
+    history.back();
+  }
+}
+
+function goBackOneLevel() {
+  if (document.querySelector("#tipSheet")) return closeTipSheet();
+  if (isSheetOpen()) return closeSheet();
+  if (!elements.importerModal.classList.contains("hidden")) return closeImporter();
+  if (!elements.sharedListModal.classList.contains("hidden")) return closeSharedListModal(true);
+  if (!elements.viewer.classList.contains("hidden")) return closeViewer();
+  if (elements.groupsView.classList.contains("active")) {
+    if (groupScreen.listId) {
+      groupScreen.listId = null;
+      return renderGroups();
+    }
+    if (groupScreen.code) {
+      groupScreen = { code: null, listId: null, tab: "lists" };
+      return renderGroups();
+    }
+  }
+  if (elements.setlistView.classList.contains("active") && listDetailOpen) return closeListDetail();
+  if (!elements.catalogView.classList.contains("active")) return switchView("catalog");
+  return undefined;
+}
+
+function onNavPopState() {
+  if (ignoreNextPop) {
+    ignoreNextPop = false;
+    return;
+  }
+  navGuard = false;
+  goBackOneLevel();
+  syncNavGuard();
+}
+
+function setupEdgeBack() {
+  if (!EDGE_BACK_ENABLED) return;
+  let start = null;
+  document.addEventListener("touchstart", (event) => {
+    const touch = event.touches[0];
+    start = event.touches.length === 1 && touch.clientX < EDGE_WIDTH ? { x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: true });
+  document.addEventListener("touchend", (event) => {
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = Math.abs(touch.clientY - start.y);
+    start = null;
+    if (dx > 70 && dy < 60 && navGuard) history.back();
+  }, { passive: true });
 }
 
 async function init() {
@@ -2725,6 +2843,8 @@ function wireEvents() {
   });
 
   elements.categoryChip.addEventListener("click", openCategoryPicker);
+  window.addEventListener("popstate", onNavPopState);
+  setupEdgeBack();
   renderSignalBar();
   elements.signalBar.addEventListener("click", onSignalBarClick);
   elements.transposedSheet.addEventListener("click", onSheetClick);
@@ -2964,6 +3084,10 @@ function wireEvents() {
 
   elements.pageViewport.addEventListener("touchend", (event) => {
     if (!swipeStart || !isViewerListContext()) return;
+    if (EDGE_BACK_ENABLED && swipeStart.x < EDGE_WIDTH) {
+      swipeStart = null;
+      return;
+    }
     // Si la página está ampliada y se puede mover a los lados, deslizar no cambia de alabanza.
     if (elements.pageViewport.scrollWidth > elements.pageViewport.clientWidth + 4) {
       swipeStart = null;
@@ -3354,6 +3478,7 @@ function moveActiveListItem(index, direction) {
 }
 
 function openViewer(number, context = { source: "catalog", listId: null }) {
+  scheduleNavSync();
   const hymn = hymns.find((item) => item.number === number);
   if (!hymn) return;
 
@@ -3408,6 +3533,7 @@ function openViewer(number, context = { source: "catalog", listId: null }) {
 }
 
 function closeViewer() {
+  scheduleNavSync();
   const shouldReopenShared = viewerContext.source === "shared" && reopenSharedModalAfterViewer;
 
   elements.viewer.classList.add("hidden");
@@ -3656,6 +3782,7 @@ function toggleTips() {
 }
 
 function openTipSheet(tips, chordName) {
+  scheduleNavSync();
   closeTipSheet();
   const sheet = document.createElement("section");
   sheet.className = "tip-sheet";
@@ -3680,6 +3807,7 @@ function openTipSheet(tips, chordName) {
 }
 
 function closeTipSheet() {
+  scheduleNavSync();
   document.querySelector("#tipSheet")?.remove();
 }
 
@@ -4246,6 +4374,7 @@ function nextCustomNumber() {
 }
 
 function openImporter(editNumber = null) {
+  scheduleNavSync();
   const editing = editNumber ? hymns.find((h) => h.number === editNumber) : null;
   const kind = editing ? (editing.shared ? "shared" : editing.custom ? "custom" : "original") : null;
   importerState = {
@@ -4345,6 +4474,7 @@ function markSection(label) {
 }
 
 function closeImporter() {
+  scheduleNavSync();
   elements.importerModal.classList.add("hidden");
   if (elements.viewer.classList.contains("hidden")) document.body.style.overflow = "";
 }
@@ -5057,6 +5187,7 @@ function renderSharedListModal() {
 }
 
 function openSharedListModal() {
+  scheduleNavSync();
   if (!sharedList) return;
   renderSharedListModal();
   elements.sharedListModal.classList.remove("hidden");
@@ -5064,6 +5195,7 @@ function openSharedListModal() {
 }
 
 function closeSharedListModal(clearLink) {
+  scheduleNavSync();
   elements.sharedListModal.classList.add("hidden");
   document.body.style.overflow = "";
 
@@ -5126,6 +5258,7 @@ function uniqueImportedListName(baseName) {
 }
 
 function switchView(view) {
+  scheduleNavSync();
   const views = { catalog: elements.catalogView, setlist: elements.setlistView, groups: elements.groupsView, settings: elements.settingsView };
   if (view === "groups") renderGroups();
   if (!views[view]) view = "catalog";
