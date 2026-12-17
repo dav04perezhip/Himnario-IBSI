@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.21";
+const APP_VERSION = "3.22";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -42,7 +42,8 @@ const STORAGE_KEYS = {
   myName: "ibsi-my-name-v1",
   categories: "ibsi-categories-cache-v1",
   signalVibrate: "ibsi-signal-vibrate-v1",
-  keepAwake: "ibsi-keep-awake-v1"
+  keepAwake: "ibsi-keep-awake-v1",
+  role: "ibsi-role-v1"
 };
 
 const SHARP_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -201,7 +202,10 @@ const elements = {
   signalBar: document.querySelector("#signalBar"),
   signalBanner: document.querySelector("#signalBanner"),
   signalVibrateToggle: document.querySelector("#signalVibrateToggle"),
-  keepAwakeToggle: document.querySelector("#keepAwakeToggle")
+  keepAwakeToggle: document.querySelector("#keepAwakeToggle"),
+  roleChip: document.querySelector("#roleChip"),
+  roleSettingText: document.querySelector("#roleSettingText"),
+  roleSettingButton: document.querySelector("#roleSettingButton")
 };
 
 // ---------- Tono y notas de cada alabanza dentro de un listado ----------
@@ -337,6 +341,13 @@ function openListMenu() {
   const list = getActiveList();
   if (!list) return;
   openSheet(displayListName(list), (body) => {
+    if (isSinger()) {
+      const sent = Object.keys(list.sentTo || {}).length;
+      body.appendChild(sheetAction("🎤 Enviar a músicos", () => { closeSheet(); openSendToMusicians(list); }, {
+        disabled: !list.hymns.length,
+        hint: sent ? "Ya lo enviaste: se actualiza con los cambios" : "Les llega al grupo al instante"
+      }));
+    }
     body.append(
       sheetAction("Compartir por WhatsApp", () => { closeSheet(); shareActiveList(); }, { disabled: !list.hymns.length }),
       sheetAction("Datos del servicio", () => {
@@ -359,7 +370,7 @@ function openRowMenu(number) {
   openSheet(`${index + 1}. ${hymn.title}`, (body) => {
     body.append(
       sheetAction("Ver alabanza", () => { closeSheet(); openViewer(number, { source: "setlist", listId: list.id }); }),
-      sheetAction(`Cambiar tono (${key})`, () => openKeySheet(number)),
+      ...(isSinger() ? [] : [sheetAction(`Cambiar tono (${key})`, () => openKeySheet(number))]),
       sheetAction(list.notes?.[number] ? "Editar nota" : "Agregar nota", () => openNoteSheet(number), {
         hint: list.notes?.[number] || "Ej.: entra solo el piano, coro 2 veces"
       }),
@@ -984,7 +995,7 @@ function connectGroup(code, { joinName = "" } = {}) {
 
   ws.addEventListener("open", () => {
     if (conn.ws !== ws) return;
-    ws.send(JSON.stringify({ type: "auth", secret: deviceSecret(), name: conn.joinName || "" }));
+    ws.send(JSON.stringify({ type: "auth", secret: deviceSecret(), name: conn.joinName || "", mode: appRole }));
     conn.pingTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) ws.send("ping");
     }, 25000);
@@ -1136,6 +1147,7 @@ function handleGroupMessage(conn, message) {
       return;
     }
     case "list-created":
+      rememberSentList(code, message.ref, message.id);
       if (conn.pendingOpen && conn.pendingOpen === message.ref) {
         conn.pendingOpen = null;
         groupScreen = { code, listId: message.id, tab: "lists" };
@@ -1173,7 +1185,7 @@ function handleGroupMessage(conn, message) {
     case "live-signal":
       if (!group?.live) return;
       group.live.signal = message.signal;
-      if (followingGroup(code)) receiveSignal(message.signal);
+      if (followingGroup(code) && !isSinger()) receiveSignal(message.signal);
       return;
     case "removed":
       removeGroupLocally(code, "El administrador te quitó del grupo.");
@@ -1200,6 +1212,10 @@ function groupListeners(group) {
 function syncGroupLive(code) {
   const group = getGroup(code);
   if (!group) return;
+  if (isSinger()) {
+    renderGroups();
+    return;
+  }
   const live = group.live;
   const conn = groupConns.get(code);
   const mine = liveSession?.kind === "group" && liveSession.group === code;
@@ -1410,8 +1426,8 @@ function groupsHomeHtml() {
   const cards = groupsState.map((group) => {
     const online = (group.members || []).filter((m) => m.online).length;
     const count = (group.members || []).length;
-    const role = isAdminOf(group) ? "Administrador" : "Músico";
-    const live = group.live
+    const role = isSinger() ? "Cantante" : isAdminOf(group) ? "Administrador" : "Músico";
+    const live = group.live && !isSinger()
       ? `<span class="group-live-tag">● ${directingGroup(group.code) ? "Estás dirigiendo" : "En vivo ahora"}</span>`
       : "";
     return `
@@ -1430,19 +1446,21 @@ function groupsHomeHtml() {
     <div class="list-manager-heading">
       <div>
         <h2>Grupos</h2>
-        <p>Listados compartidos con tus músicos, siempre al día.</p>
+        <p>${isSinger() ? "Únete al grupo de tus músicos para enviarles tus listados." : "Listados compartidos con tus músicos, siempre al día."}</p>
       </div>
     </div>
     ${groupsState.length
       ? `<div class="saved-lists-grid">${cards}</div>`
       : `<div class="no-lists-state">
           <div class="no-lists-icon group-empty-icon">${GROUP_ICON_USERS}</div>
-          <h3>Tu ministerio en un solo lugar</h3>
-          <p>En un grupo todos ven los mismos listados, en el mismo orden y tono. El administrador puede dirigir y a todos se les abre la misma alabanza.</p>
+          <h3>${isSinger() ? "Envía tus alabanzas a los músicos" : "Tu ministerio en un solo lugar"}</h3>
+          <p>${isSinger()
+            ? "Pide a los músicos el código o el enlace de su grupo y únete. Lo que envíes les llegará al instante."
+            : "En un grupo todos ven los mismos listados, en el mismo orden y tono. El administrador puede dirigir y a todos se les abre la misma alabanza."}</p>
         </div>`}
     <div class="group-home-actions">
-      <button type="button" class="primary" data-action="create-group">Crear grupo</button>
-      <button type="button" class="secondary-dark" data-action="join-group">Unirme a un grupo</button>
+      ${isSinger() ? "" : '<button type="button" class="primary" data-action="create-group">Crear grupo</button>'}
+      <button type="button" class="${isSinger() ? "primary" : "secondary-dark"}" data-action="join-group">Unirme a un grupo</button>
     </div>`;
 }
 
@@ -1516,6 +1534,7 @@ function groupListCardHtml(list) {
       <span class="saved-list-copy">
         <strong>${escapeHtml(list.name)}</strong>
         <small class="list-when-label">${escapeHtml([time, count].filter(Boolean).join(" · "))}</small>
+        ${list.singer && !isSinger() ? `<span class="singer-tag">🎤 De ${escapeHtml(list.byName || "un cantante")}</span>` : ""}
         ${titles ? `<span class="saved-list-preview">${escapeHtml(titles)}</span>` : ""}
       </span>
       <span class="chevron" aria-hidden="true">›</span>
@@ -1531,17 +1550,19 @@ function sortGroupLists(lists) {
 }
 
 function groupListsPanelHtml(group) {
-  const admin = isAdminOf(group);
+  const admin = isAdminOf(group) || isSinger();
   const upcoming = sortGroupLists(group.lists.filter((list) => !isPastList(list)));
   const past = sortGroupLists(group.lists.filter((list) => isPastList(list))).reverse();
   return `
     ${admin ? `
       <div class="group-actions">
         <button type="button" class="primary" data-action="group-new-list">+ Nuevo listado</button>
-        ${savedLists.length ? '<button type="button" class="secondary-dark" data-action="group-copy-list">Copiar uno mío</button>' : ""}
+        ${savedLists.length ? `<button type="button" class="secondary-dark" data-action="group-copy-list">${isSinger() ? "Enviar uno mío" : "Copiar uno mío"}</button>` : ""}
       </div>` : ""}
     ${upcoming.length ? `<div class="saved-lists-grid">${upcoming.map(groupListCardHtml).join("")}</div>` : ""}
-    ${!group.lists.length ? `<p class="empty-state">${admin ? "Todavía no hay listados. Crea el primero y les llegará a todos." : "Todavía no hay listados. Cuando el administrador cree uno, aparecerá aquí."}</p>` : ""}
+    ${!group.lists.length ? `<p class="empty-state">${isSinger()
+      ? "Todavía no has enviado listados. Crea uno aquí o envía uno de tus listados: les llegará a los músicos."
+      : admin ? "Todavía no hay listados. Crea el primero y les llegará a todos." : "Todavía no hay listados. Cuando el administrador cree uno, aparecerá aquí."}</p>` : ""}
     ${past.length ? `<h4 class="group-subheading">Pasados</h4><div class="saved-lists-grid">${past.map(groupListCardHtml).join("")}</div>` : ""}
     <p class="group-hint">Los listados se borran solos un mes después de su fecha.</p>`;
 }
@@ -1623,17 +1644,21 @@ function groupDetailHtml(group) {
       </div>
       <button type="button" class="icon-round" data-action="group-menu" aria-label="Opciones del grupo">${ICON_MORE}</button>
     </div>
-    ${groupLiveBoxHtml(group)}
+    ${isSinger()
+      ? `<p class="group-hint singer-hint">🎤 Estás como cantante: aquí ves solo los listados que tú envías. Los músicos los ven todos y les ponen el tono.</p>
+         ${groupListsPanelHtml(group)}`
+      : `${groupLiveBoxHtml(group)}
     <div class="segmented list-filter" role="tablist" aria-label="Secciones del grupo">
       ${tabButton("lists", "Listados")}
       ${tabButton("history", "Historial")}
       ${tabButton("members", "Miembros")}
     </div>
-    ${panel}`;
+    ${panel}`}`;
 }
 
 function groupListHtml(group, list) {
-  const admin = isAdminOf(group);
+  const admin = canManageGroupList(group, list);
+  const singer = isSinger();
   const online = groupIsOnline(group.code);
   const rows = list.items.map((item, index) => {
     const hymn = hymns.find((entry) => entry.number === item.n);
@@ -1648,7 +1673,7 @@ function groupListHtml(group, list) {
           <small>${escapeHtml([hymn.artist, `Alabanza ${hymn.number}`].filter(Boolean).join(" · "))}</small>
           ${item.o ? `<span class="setlist-note">${escapeHtml(item.o)}</span>` : ""}
         </button>
-        <button type="button" class="key-pill${shift !== 0 ? " changed" : ""}" data-action="group-key" data-n="${item.n}" aria-label="Tono ${escapeHtml(key)}. Cambiar tono">${escapeHtml(key)}</button>
+        ${singer ? "" : `<button type="button" class="key-pill${shift !== 0 ? " changed" : ""}" data-action="group-key" data-n="${item.n}" aria-label="Tono ${escapeHtml(key)}. Cambiar tono">${escapeHtml(key)}</button>`}
         ${admin ? `<button type="button" class="kebab" data-action="group-row-menu" data-n="${item.n}" aria-label="Opciones de ${escapeHtml(hymn.title)}">${ICON_KEBAB}</button>` : ""}
       </article>`;
   }).join("");
@@ -1658,14 +1683,14 @@ function groupListHtml(group, list) {
       <button type="button" class="icon-round" data-action="group-back" aria-label="Volver al grupo">${ICON_BACK}</button>
       <div class="list-detail-title">
         <h3>${escapeHtml(list.name)}</h3>
-        <span class="list-detail-when">${escapeHtml(formatListWhen(list) || "Sin fecha")} · ${escapeHtml(group.name)}</span>
+        <span class="list-detail-when">${escapeHtml(formatListWhen(list) || "Sin fecha")} · ${escapeHtml(group.name)}${list.singer && !singer ? ` · 🎤 ${escapeHtml(list.byName || "Cantante")}` : ""}</span>
       </div>
       ${admin ? `<button type="button" class="icon-round" data-action="group-list-menu" aria-label="Opciones del listado">${ICON_MORE}</button>` : "<span></span>"}
     </div>
     ${list.note ? `<p class="list-general-note">${escapeHtml(list.note)}</p>` : ""}
-    <div class="list-hero-actions group-list-actions${admin ? "" : " single"}">
+    <div class="list-hero-actions group-list-actions${isAdminOf(group) && !singer ? "" : " single"}">
       <button type="button" class="primary" data-action="group-play" ${list.items.length ? "" : "disabled"}>▶ Empezar</button>
-      ${admin ? `<button type="button" class="live-button" data-action="group-direct-list" ${online && list.items.length ? "" : "disabled"}>${directingGroup(group.code) ? "● Dirigiendo" : "Dirigir"}</button>` : ""}
+      ${isAdminOf(group) && !singer ? `<button type="button" class="live-button" data-action="group-direct-list" ${online && list.items.length ? "" : "disabled"}>${directingGroup(group.code) ? "● Dirigiendo" : "Dirigir"}</button>` : ""}
     </div>
     <div class="list-search add-card">
       <h4>Agregar alabanzas</h4>
@@ -1682,7 +1707,9 @@ function groupListHtml(group, list) {
     </div>
     <div id="groupSetlistItems" class="setlist-items">${rows}</div>
     ${list.items.length ? "" : '<p class="empty-state">Busca alabanzas arriba para agregarlas.</p>'}
-    ${admin ? "" : '<p class="group-hint">Puedes agregar alabanzas, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul. Solo el administrador quita alabanzas.</p>'}`;
+    ${singer
+      ? '<p class="group-hint">Agrega, quita u ordena manteniendo y arrastrando el número. Los músicos lo ven al instante y le ponen el tono.</p>'
+      : admin ? "" : '<p class="group-hint">Puedes agregar alabanzas, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul. Solo el administrador quita alabanzas.</p>'}`;
 }
 
 function renderGroupSearch() {
@@ -1824,7 +1851,7 @@ function openGroupRowMenu(group, listId, number) {
   openSheet(hymn.title, (body) => {
     body.append(
       sheetAction("Ver alabanza", () => { closeSheet(); openViewer(number, { source: "group", listId, group: group.code }); }),
-      sheetAction(`Cambiar tono (${hymnKeyLabel(hymn, groupItemShift(item))})`, () => openGroupKeySheet(group, listId, number)),
+      ...(isSinger() ? [] : [sheetAction(`Cambiar tono (${hymnKeyLabel(hymn, groupItemShift(item))})`, () => openGroupKeySheet(group, listId, number))]),
       sheetAction(item.o ? "Editar nota" : "Agregar nota", () => openGroupNoteSheet(group, listId, number), {
         hint: item.o || "Ej.: entra solo el piano, coro 2 veces"
       }),
@@ -1867,10 +1894,10 @@ function openGroupListMenu(group, list) {
   openSheet(list.name, (body) => {
     body.append(
       sheetAction("Editar datos del servicio", () => openGroupListForm(group, list), { hint: "Nombre, fecha, hora y nota" }),
-      sheetAction(directingGroup(group.code) ? "Dirigir este listado (ya estás dirigiendo)" : "Dirigir este listado", () => {
+      ...(isAdminOf(group) && !isSinger() ? [sheetAction(directingGroup(group.code) ? "Dirigir este listado (ya estás dirigiendo)" : "Dirigir este listado", () => {
         closeSheet();
         startGroupDirecting(group.code, list.id);
-      }),
+      })] : []),
       sheetAction("Eliminar listado", () => {
         closeSheet();
         if (!confirm(`¿Eliminar “${list.name}” para todos los del grupo?`)) return;
@@ -1921,6 +1948,16 @@ function openGroupListForm(group, list) {
 }
 
 function openCopyListSheet(group) {
+  if (isSinger()) {
+    openSheet("Enviar uno de mis listados", (body) => {
+      sortedListsForDisplay().forEach((list) => {
+        body.appendChild(sheetAction(displayListName(list), () => { closeSheet(); sendListToGroup(list, group); }, {
+          hint: [formatListWhen(list), `${list.hymns.length} alabanzas`, list.sentTo?.[group.code] ? "ya enviado: se actualiza" : ""].filter(Boolean).join(" · ")
+        }));
+      });
+    });
+    return;
+  }
   openSheet("Copiar uno de mis listados al grupo", (body) => {
     const note = document.createElement("p");
     note.className = "sheet-note";
@@ -1958,12 +1995,12 @@ function openGroupMenu(group) {
   const admin = isAdminOf(group);
   openSheet(group.name, (body) => {
     body.append(
-      sheetAction("Invitar músicos", () => openGroupInvite(group.code), { hint: `Código ${group.code}` }),
+      ...(isSinger() ? [] : [sheetAction("Invitar músicos", () => openGroupInvite(group.code), { hint: `Código ${group.code}` })]),
       sheetAction("Cambiar mi nombre", () => openRenameSheet("Tu nombre en el grupo", group.me?.name || savedMyName(), 40, (value) => {
         if (groupSend(group.code, { type: "member:rename", name: value })) rememberMyName(value);
       }))
     );
-    if (admin) {
+    if (admin && !isSinger()) {
       body.appendChild(sheetAction("Cambiar el nombre del grupo", () => openRenameSheet("Nombre del grupo", group.name, 60, (value) => {
         groupSend(group.code, { type: "group:rename", name: value });
       })));
@@ -2230,11 +2267,24 @@ function invalidateCategoryCache() {
 }
 
 // Título + letra sin acordes, en minúsculas, sin acentos y con un espacio entre palabras.
+// Búsqueda por letra: la línea de la letra donde aparece lo buscado, para mostrarla en la tarjeta.
+let lyricSnippets = new Map();
+
+function lyricLineFor(hymn, words) {
+  const lines = String(getHymnText(hymn) || "").split(/\n/);
+  for (const raw of lines) {
+    const line = raw.replace(/\[[^\]]*\]/g, "").replace(/\{[^}]*\}/g, "").replace(/\/\//g, "").replace(/\s+/g, " ").trim();
+    if (line && normalize(line).replace(/[^a-z0-9]+/g, " ").includes(words)) return line.slice(0, 90);
+  }
+  return "";
+}
+
 function hymnSearchText(hymn) {
   const key = `${hymn.number}|${hymn.title}|${hymn.fixed ? "f" : ""}`;
   if (hymnSearchTextCache.has(key)) return hymnSearchTextCache.get(key);
+  // Los acordes van dentro de las palabras ("TRIBUT[A]DLE"): se quitan sin dejar espacio.
   const lyrics = String(getHymnText(hymn) || "")
-    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\[[^\]]*\]/g, "")
     .replace(/\{[^}]*\}/g, " ");
   const text = ` ${normalize(`${hymn.title}\n${lyrics}`).replace(/[^a-z0-9]+/g, " ").trim()} `;
   hymnSearchTextCache.set(key, text);
@@ -2681,23 +2731,40 @@ function showRecentSignal(live) {
 // ---------- Botón / gesto "Atrás" ----------
 //
 // Cada "Atrás" del teléfono cierra lo último que se abrió (ventanita, alabanza, listado, grupo…)
-// hasta llegar a Alabanzas; ahí, otro "Atrás" sale de la app. Se logra con una sola entrada extra
-// en el historial ("guardia") mientras la app no está en la pantalla principal.
+// hasta llegar a Alabanzas; ahí, otro "Atrás" sale de la app.
+//
+// v3.22: cada nivel tiene su propia entrada en el historial (antes había una sola "guardia").
+// En iPhone, al deslizar hacia atrás, Safari muestra primero una foto de la pantalla anterior
+// guardada en el historial; con una sola entrada esa foto siempre era Alabanzas y se veía
+// Alabanzas un momento antes de llegar al lugar correcto (por ejemplo, la lista de grupos).
 
-let navGuard = false;
+let navHistoryDepth = 0; // profundidad de la entrada del historial en la que estamos
 let ignoreNextPop = false;
 let navSyncQueued = false;
-// En iPhone con la app instalada no hay botón atrás: se desliza desde el borde izquierdo.
+let navPopCount = 0;
+// En iPhone con la app instalada se desliza desde el borde izquierdo.
 const EDGE_BACK_ENABLED = window.navigator.standalone === true;
 const EDGE_WIDTH = 24;
 
+// Cuántos niveles hay abiertos encima de Alabanzas (cada "Atrás" quita uno).
+function navDepth() {
+  let depth = 0;
+  if (!elements.catalogView.classList.contains("active")) depth += 1;
+  if (elements.groupsView.classList.contains("active")) {
+    if (groupScreen.code) depth += 1;
+    if (groupScreen.code && groupScreen.listId) depth += 1;
+  }
+  if (elements.setlistView.classList.contains("active") && listDetailOpen) depth += 1;
+  if (!elements.viewer.classList.contains("hidden")) depth += 1;
+  if (!elements.sharedListModal.classList.contains("hidden")) depth += 1;
+  if (!elements.importerModal.classList.contains("hidden")) depth += 1;
+  if (isSheetOpen()) depth += 1;
+  if (document.querySelector("#tipSheet")) depth += 1;
+  return depth;
+}
+
 function isAtRoot() {
-  return !document.querySelector("#tipSheet") &&
-    !isSheetOpen() &&
-    elements.importerModal.classList.contains("hidden") &&
-    elements.sharedListModal.classList.contains("hidden") &&
-    elements.viewer.classList.contains("hidden") &&
-    elements.catalogView.classList.contains("active");
+  return navDepth() === 0;
 }
 
 function scheduleNavSync() {
@@ -2710,15 +2777,19 @@ function scheduleNavSync() {
 }
 
 function syncNavGuard() {
-  const atRoot = isAtRoot();
-  if (!atRoot && !navGuard) {
-    history.pushState({ ibsiNav: true }, "");
-    navGuard = true;
-  } else if (atRoot && navGuard) {
-    // Se volvió a la principal con los botones de la app: quitar la guardia sin salir.
-    navGuard = false;
+  const depth = navDepth();
+  if (depth > navHistoryDepth) {
+    // Se abrió algo: una entrada por cada nivel nuevo (así la "foto" de iPhone es la correcta).
+    while (navHistoryDepth < depth) {
+      navHistoryDepth += 1;
+      history.pushState({ ibsiNav: true, ibsiDepth: navHistoryDepth }, "");
+    }
+  } else if (depth < navHistoryDepth) {
+    // Se cerró con los botones de la app: quitar las entradas sobrantes sin salir de la app.
+    const steps = depth - navHistoryDepth;
+    navHistoryDepth = depth;
     ignoreNextPop = true;
-    history.back();
+    history.go(steps);
   }
 }
 
@@ -2743,14 +2814,28 @@ function goBackOneLevel() {
   return undefined;
 }
 
-function onNavPopState() {
+function onNavPopState(event) {
+  navPopCount += 1;
+  const target = Number(event.state?.ibsiDepth) || 0;
   if (ignoreNextPop) {
     ignoreNextPop = false;
+    navHistoryDepth = target;
     return;
   }
-  navGuard = false;
-  goBackOneLevel();
+  navHistoryDepth = target;
+  // Cerrar niveles hasta llegar al de la entrada a la que se volvió (normalmente uno).
+  for (let guard = 0; guard < 12 && navDepth() > target; guard += 1) {
+    const before = navDepth();
+    goBackOneLevel();
+    if (navDepth() >= before) break;
+  }
   syncNavGuard();
+}
+
+function setupNavHistory() {
+  history.replaceState({ ...(history.state || {}), ibsiNav: true, ibsiDepth: 0 }, "");
+  navHistoryDepth = 0;
+  window.addEventListener("popstate", onNavPopState);
 }
 
 function setupEdgeBack() {
@@ -2758,15 +2843,22 @@ function setupEdgeBack() {
   let start = null;
   document.addEventListener("touchstart", (event) => {
     const touch = event.touches[0];
-    start = event.touches.length === 1 && touch.clientX < EDGE_WIDTH ? { x: touch.clientX, y: touch.clientY } : null;
+    start = event.touches.length === 1 && touch.clientX < EDGE_WIDTH
+      ? { x: touch.clientX, y: touch.clientY, pops: navPopCount }
+      : null;
   }, { passive: true });
   document.addEventListener("touchend", (event) => {
     if (!start) return;
     const touch = event.changedTouches[0];
     const dx = touch.clientX - start.x;
     const dy = Math.abs(touch.clientY - start.y);
+    const pops = start.pops;
     start = null;
-    if (dx > 70 && dy < 60 && navGuard) history.back();
+    if (dx <= 70 || dy >= 60 || navHistoryDepth === 0) return;
+    // Si el propio iPhone ya hizo "Atrás" con el mismo gesto, no hacerlo otra vez.
+    setTimeout(() => {
+      if (navPopCount === pops) history.back();
+    }, 350);
   }, { passive: true });
 }
 
@@ -2799,6 +2891,184 @@ function releaseScreenAwake() {
   lock?.release().catch(() => {});
 }
 
+
+// ---------- Músico o Cantante (v3.22) ----------
+//
+// No hay cuentas: la primera vez que se abre la app cada día se elige cómo se va a usar.
+//  - Músico: todo como siempre (acordes, tonos, dirigir).
+//  - Cantante: solo la letra, sus listados y "Enviar a músicos". En un grupo ve solo los listados
+//    que él envió, y no sigue al director.
+let appRole = "musico";
+
+function readRoleChoice() {
+  try {
+    const saved = JSON.parse(readSetting(STORAGE_KEYS.role, "null"));
+    if (saved && (saved.role === "musico" || saved.role === "cantante")) return saved;
+  } catch { /* sin elegir */ }
+  return null;
+}
+
+function isSinger() {
+  return appRole === "cantante";
+}
+
+function applyRole(role, { save = true } = {}) {
+  const changed = role !== appRole;
+  appRole = role === "cantante" ? "cantante" : "musico";
+  if (save) writeSetting(STORAGE_KEYS.role, JSON.stringify({ role: appRole, day: todayIso() }));
+  document.body.classList.toggle("singer-mode", isSinger());
+  updateRoleUi();
+  if (!changed) return;
+  // El cantante no sigue al director.
+  if (isSinger() && liveSession) {
+    if (liveSession.role === "director") stopLive({ silent: true });
+    else endLiveLocally("");
+  }
+  // Volver a entrar a los grupos para que el servidor sepa si estás como músico o cantante.
+  groupsState.forEach((group) => {
+    disconnectGroup(group.code);
+    connectGroup(group.code);
+  });
+  if (currentHymn) renderTransposedSheet();
+  renderGroups();
+  if (elements.setlistView.classList.contains("active")) renderListManager();
+}
+
+function updateRoleUi() {
+  const singer = isSinger();
+  elements.roleChip.textContent = singer ? "🎤 Cantante" : "🎸 Músico";
+  elements.roleChip.setAttribute("aria-label", `Estás como ${singer ? "cantante" : "músico"}. Cambiar`);
+  elements.roleSettingText.textContent = singer
+    ? "Cantante: solo la letra, tus listados y enviarlos a los músicos."
+    : "Músico: letra con acordes, tonos y dirigir.";
+}
+
+function showRolePicker({ firstOfDay = false } = {}) {
+  document.querySelector("#rolePicker")?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "rolePicker";
+  overlay.className = "role-picker";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", "¿Cómo vas a usar el himnario hoy?");
+  overlay.innerHTML = `
+    <div class="role-picker-card">
+      <img src="assets/icons/icon-192.png" alt="" width="56" height="56">
+      <h2>${firstOfDay ? "¡Bienvenido!" : "Cambiar modo"}</h2>
+      <p>¿Cómo vas a usar el himnario hoy?</p>
+      <button type="button" class="role-option${appRole === "musico" ? " current" : ""}" data-role="musico">
+        <span class="role-icon" aria-hidden="true">🎸</span>
+        <span><strong>Músico</strong><small>Letra con acordes, cambiar tono y dirigir.</small></span>
+      </button>
+      <button type="button" class="role-option${appRole === "cantante" ? " current" : ""}" data-role="cantante">
+        <span class="role-icon" aria-hidden="true">🎤</span>
+        <span><strong>Cantante</strong><small>Solo la letra, tus listados y enviarlos a los músicos.</small></span>
+      </button>
+      <p class="role-picker-note">Mañana te lo vuelve a preguntar. Puedes cambiarlo cuando quieras arriba o en Ajustes.</p>
+    </div>`;
+  overlay.addEventListener("click", (event) => {
+    const option = event.target.closest("[data-role]");
+    if (!option) return;
+    overlay.remove();
+    applyRole(option.dataset.role);
+    showToast(isSinger() ? "Modo cantante: verás solo la letra." : "Modo músico: letra con acordes.");
+  });
+  document.body.appendChild(overlay);
+  overlay.querySelector(".role-option.current, .role-option")?.focus({ preventScroll: true });
+}
+
+// Al abrir (o al volver a la app otro día): preguntar si todavía no se eligió hoy.
+function checkRoleForToday() {
+  const saved = readRoleChoice();
+  if (saved && saved.role !== appRole) {
+    if (groupConns.size) applyRole(saved.role, { save: false });
+    else {
+      // Al abrir la app: todavía no hay conexiones, basta con poner el modo.
+      appRole = saved.role;
+      document.body.classList.toggle("singer-mode", isSinger());
+    }
+  }
+  updateRoleUi();
+  if (!saved || saved.day !== todayIso()) {
+    if (!document.querySelector("#rolePicker")) showRolePicker({ firstOfDay: true });
+  }
+}
+
+// Solo letra: se quitan los acordes del texto (y las líneas que solo tenían acordes).
+function lyricsOnly(source) {
+  return String(source)
+    .split("\n")
+    .map((line) => {
+      if (!line.includes("[")) return line;
+      const stripped = line.replace(/\[[^\]]*\]/g, "").replace(/\s{2,}/g, " ");
+      return stripped.trim() ? stripped : null;
+    })
+    .filter((line) => line !== null)
+    .join("\n");
+}
+
+function canManageGroupList(group, list) {
+  return isAdminOf(group) || Boolean(list && list.by && list.by === group?.me?.id);
+}
+
+// "Enviar a músicos": manda un listado personal al grupo. Si ya se había enviado, lo actualiza.
+function openSendToMusicians(list) {
+  if (!list) return;
+  if (!list.hymns.length) return showToast("Agrega alabanzas al listado antes de enviarlo.");
+  if (!groupsState.length) {
+    showToast("Primero únete al grupo de tus músicos en la pestaña Grupos.");
+    return;
+  }
+  if (groupsState.length === 1) return sendListToGroup(list, groupsState[0]);
+  openSheet("Enviar a los músicos de…", (body) => {
+    groupsState.forEach((group) => {
+      body.appendChild(sheetAction(group.name, () => { closeSheet(); sendListToGroup(list, group); }, {
+        hint: list.sentTo?.[group.code] ? "Ya lo enviaste: se actualizará" : `Código ${group.code}`
+      }));
+    });
+  });
+}
+
+function sendListToGroup(list, group) {
+  const shared = list.hymns.filter((number) => number < CUSTOM_HYMN_START);
+  const skipped = list.hymns.length - shared.length;
+  const fields = {
+    name: displayListName(list),
+    date: list.date || "",
+    time: list.time || "",
+    note: list.note || ""
+  };
+  const items = shared.map((number) => ({ n: number, ...(list.notes?.[number] ? { o: list.notes[number] } : {}) }));
+  const existing = list.sentTo?.[group.code];
+  const stillThere = existing && group.lists.some((entry) => entry.id === existing);
+  let ok;
+  if (stillThere) {
+    ok = groupSend(group.code, { type: "list:update", id: existing, fields, items });
+  } else {
+    const ref = Math.random().toString(36).slice(2, 10);
+    ok = groupSend(group.code, { type: "list:create", ref, list: { ...fields, items } });
+    if (ok) {
+      const conn = groupConns.get(group.code);
+      conn.pendingSend = conn.pendingSend || {};
+      conn.pendingSend[ref] = list.id;
+    }
+  }
+  if (!ok) return;
+  const extra = skipped ? ` (${skipped} solo de tu teléfono no se enviaron)` : "";
+  showToast(stillThere ? `Listado actualizado para los músicos de “${group.name}”${extra}.` : `Listado enviado a los músicos de “${group.name}”${extra}.`);
+}
+
+function rememberSentList(code, ref, groupListId) {
+  const conn = groupConns.get(code);
+  const localId = conn?.pendingSend?.[ref];
+  if (!localId) return;
+  delete conn.pendingSend[ref];
+  const list = savedLists.find((entry) => entry.id === localId);
+  if (!list) return;
+  list.sentTo = { ...(list.sentTo || {}), [code]: groupListId };
+  persistLists();
+}
+
 async function init() {
   persistLists();
   wireEvents();
@@ -2828,6 +3098,7 @@ async function init() {
     try { localStorage.removeItem(STORAGE_KEYS.live); } catch { /* nada */ }
     renderLiveUi();
 
+    checkRoleForToday();
     connectAllGroups();
     renderGroups();
     handleGroupHash();
@@ -2861,25 +3132,39 @@ async function init() {
 function wireEvents() {
   elements.searchInput.addEventListener("input", () => {
     const query = normalize(elements.searchInput.value.trim());
-    const filtered = hymns.filter((hymn) => {
-      if (!matchesCatalogFilter(hymn)) return false;
-      return (
+    // Para la letra: sin signos ni espacios dobles ("cristo, mi" → "cristo mi").
+    const words = query.replace(/[^a-z0-9]+/g, " ").trim();
+    lyricSnippets = new Map();
+    const byTitle = [];
+    const byLyrics = [];
+    for (const hymn of hymns) {
+      if (!matchesCatalogFilter(hymn)) continue;
+      if (
         String(hymn.number).includes(query) ||
         normalize(hymn.title).includes(query) ||
         normalize(hymn.artist || "").includes(query) ||
         normalize(hymn.author || "").includes(query)
-      );
-    });
-    renderCatalog(filtered);
+      ) {
+        byTitle.push(hymn);
+      } else if (words.length >= 3 && hymnSearchText(hymn).includes(words)) {
+        // También se encuentra por lo que dice la letra (desde 3 letras).
+        byLyrics.push(hymn);
+        lyricSnippets.set(hymn.number, lyricLineFor(hymn, words));
+      }
+    }
+    // Primero las que coinciden por número o nombre, después las que lo dicen en la letra.
+    renderCatalog([...byTitle, ...byLyrics]);
   });
 
   elements.categoryChip.addEventListener("click", openCategoryPicker);
-  window.addEventListener("popstate", onNavPopState);
+  setupNavHistory();
   setupEdgeBack();
   renderSignalBar();
   elements.signalBar.addEventListener("click", onSignalBarClick);
   elements.transposedSheet.addEventListener("click", onSheetClick);
   elements.signalBanner.addEventListener("click", () => elements.signalBanner.classList.toggle("mini"));
+  elements.roleChip.addEventListener("click", () => showRolePicker());
+  elements.roleSettingButton.addEventListener("click", () => showRolePicker());
   elements.keepAwakeToggle.checked = keepAwakeEnabled();
   elements.keepAwakeToggle.addEventListener("change", () => {
     writeSetting(STORAGE_KEYS.keepAwake, elements.keepAwakeToggle.checked ? "1" : "0");
@@ -3077,6 +3362,7 @@ function wireEvents() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
+    if (readRoleChoice()?.day !== todayIso()) checkRoleForToday();
     requestScreenAwake();
     reconnectGroupsIfNeeded();
     if (hymns.length) refreshSharedSongsAndRender();
@@ -3251,6 +3537,7 @@ function renderCatalog(allItems) {
         ${hymn.artist || hymn.custom
           ? `<p>${escapeHtml([hymn.artist, hymn.custom ? "Agregada en este dispositivo" : ""].filter(Boolean).join(" · "))}</p>`
           : ""}
+        ${lyricSnippets.get(hymn.number) ? `<p class="lyric-snippet">“${escapeHtml(lyricSnippets.get(hymn.number))}”</p>` : ""}
       </div>
       ${canDelete(hymn)
         ? `<button class="card-delete" type="button" aria-label="Eliminar ${escapeHtml(hymn.title)}" title="Eliminar">
@@ -3742,8 +4029,8 @@ function renderTransposedSheet() {
 
   // Si una original fue corregida, la página del PDF ya no coincide: solo se muestra el texto.
   const hasPdf = !currentHymn.custom && !currentHymn.shared && !currentHymn.fixed;
-  const usePdf = viewMode === "pdf" && hasPdf;
-  elements.viewModeButton.classList.toggle("hidden", !hasPdf);
+  const usePdf = viewMode === "pdf" && hasPdf && !isSinger();
+  elements.viewModeButton.classList.toggle("hidden", !hasPdf || isSinger());
   elements.viewModeButton.textContent = usePdf ? "Texto" : "PDF";
   elements.viewModeButton.setAttribute("aria-pressed", String(usePdf));
   elements.tipsButton.classList.toggle("hidden", usePdf || !tipsAvailable());
@@ -3764,7 +4051,8 @@ function renderTransposedSheet() {
 }
 
 function renderTextSheet() {
-  const source = getHymnText(currentHymn);
+  const rawSource = getHymnText(currentHymn);
+  const source = rawSource && isSinger() ? lyricsOnly(rawSource) : rawSource;
   if (!source) {
     elements.transposedSheet.textContent = "No se encontró la letra de esta alabanza.";
     return;
@@ -3793,7 +4081,7 @@ function renderTextSheet() {
   );
   elements.transposedSheet.replaceChildren(header, body);
   ChordPro.fitChords(body);
-  if (tipsActive() && window.ChordTips) {
+  if (tipsActive() && !isSinger() && window.ChordTips) {
     const key = transposeKey(currentHymn.originalKey, shift, currentHymn.preferFlats);
     ChordTips.decorate(body, key, currentHymn.preferFlats, openTipSheet);
   }

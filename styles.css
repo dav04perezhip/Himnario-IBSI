@@ -3686,6 +3686,169 @@ body.directing .chord-sheet-body > .cs-stanza:active {
   }
 }
 
+/* --- v3.22: búsqueda por letra --- */
+.hymn-card-copy .lyric-snippet {
+  margin-top: 0.2rem;
+  overflow: hidden;
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* --- v3.22: Músico / Cantante --- */
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.role-chip {
+  min-height: 2.2rem;
+  padding: 0.3rem 0.8rem;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 999px;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 0.85rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.role-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(8, 20, 22, 0.72);
+  backdrop-filter: blur(6px);
+  animation: role-in 0.2s ease;
+}
+
+.role-picker-card {
+  display: grid;
+  justify-items: center;
+  gap: 0.75rem;
+  width: min(100%, 24rem);
+  padding: 1.5rem 1.1rem 1.1rem;
+  border-radius: 1.4rem;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  text-align: center;
+}
+
+.role-picker-card img {
+  border-radius: 1rem;
+}
+
+.role-picker-card h2 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.role-picker-card > p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.role-option {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+  min-height: 4.6rem;
+  padding: 0.8rem 1rem;
+  border: 2px solid var(--border);
+  border-radius: 1rem;
+  color: var(--text);
+  background: var(--surface-soft);
+  text-align: left;
+}
+
+.role-option.current {
+  border-color: var(--primary);
+}
+
+.role-option:active {
+  transform: scale(0.98);
+}
+
+.role-option strong {
+  display: block;
+  font-size: 1.1rem;
+}
+
+.role-option small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.role-icon {
+  flex: 0 0 auto;
+  font-size: 2rem;
+}
+
+.role-picker-card .role-picker-note {
+  font-size: 0.8rem;
+}
+
+@keyframes role-in {
+  from { opacity: 0; }
+}
+
+/* Cantante: solo letra, sin tonos ni herramientas de músico */
+body.singer-mode #transposeDown,
+body.singer-mode #transposeUp,
+body.singer-mode #transposeReset,
+body.singer-mode .key-display,
+body.singer-mode .toolbar-divider,
+body.singer-mode #viewModeButton,
+body.singer-mode #tipsButton,
+body.singer-mode #editHymnButton,
+body.singer-mode #signalBar,
+body.singer-mode #viewerLiveChip,
+body.singer-mode .key-pill {
+  display: none !important;
+}
+
+body.singer-mode .transpose-toolbar {
+  justify-content: flex-end;
+}
+
+/* En el teléfono la letra se agranda con dos dedos: al cantante no le queda nada en esa barra. */
+@media (hover: none) and (pointer: coarse) {
+  body.singer-mode .transpose-toolbar {
+    display: none;
+  }
+}
+
+body.singer-mode .chord-sheet .cs-line {
+  min-height: 0;
+}
+
+.singer-tag {
+  justify-self: start;
+  margin-top: 0.15rem;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.singer-hint {
+  margin-bottom: 0.75rem;
+}
+
 /* ---------- Tema oscuro elegido a mano (Ajustes → Tema) ---------- */
   :root[data-theme="dark"] {
     --background: #111817;

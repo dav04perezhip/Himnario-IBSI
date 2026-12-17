@@ -583,11 +583,24 @@ export class GroupRoom extends DurableObject {
     }
   }
 
+  // Cantantes (v3.22): cada cantante ve en el grupo solo los listados que él envió.
+  canSee(att, list) {
+    return !att?.singer || list.by === att.id;
+  }
+
+  broadcastList(list) {
+    const text = JSON.stringify({ type: "list", list });
+    for (const ws of this.sockets()) {
+      if (!this.canSee(ws.deserializeAttachment(), list)) continue;
+      try { ws.send(text); } catch { /* conexión cerrada */ }
+    }
+  }
+
   memberList(except) {
     const online = new Set(this.sockets().filter((ws) => ws !== except).map((ws) => ws.deserializeAttachment().id));
     return Object.entries(this.data.members)
       .map(([id, m]) => ({
-        id, name: m.name, role: m.role, owner: id === this.data.meta.adminId, joined: m.joined, online: online.has(id)
+        id, name: m.name, role: m.role, kind: m.kind === "cantante" ? "cantante" : "musico", owner: id === this.data.meta.adminId, joined: m.joined, online: online.has(id)
       }))
       .sort((a, b) => (b.owner - a.owner) || (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "admin" ? -1 : 1));
   }
@@ -599,14 +612,14 @@ export class GroupRoom extends DurableObject {
       : null;
   }
 
-  snapshot(memberId) {
+  snapshot(memberId, att) {
     const { meta, members, lists } = this.data;
     return {
       type: "snapshot",
       group: { code: meta.code, name: meta.name },
       me: { id: memberId, role: members[memberId].role, name: members[memberId].name, owner: memberId === meta.adminId },
       members: this.memberList(),
-      lists: Object.values(lists),
+      lists: Object.values(lists).filter((list) => this.canSee(att, list)),
       live: this.liveForClient()
     };
   }
@@ -676,8 +689,15 @@ export class GroupRoom extends DurableObject {
         member = data.members[id] = { name, role: "member", joined: Date.now() };
         await this.save("members");
       }
-      ws.serializeAttachment({ id, director: false });
-      this.send(ws, this.snapshot(id));
+      // Cada vez que entra dice si está como músico o como cantante (lo puede cambiar cada día).
+      const kind = msg.mode === "cantante" ? "cantante" : "musico";
+      if (member.kind !== kind) {
+        member.kind = kind;
+        await this.save("members");
+      }
+      const attachment = { id, director: false, singer: kind === "cantante" };
+      ws.serializeAttachment(attachment);
+      this.send(ws, this.snapshot(id, attachment));
       this.broadcast({ type: "members", members: this.memberList() }, ws);
       return;
     }
@@ -691,16 +711,21 @@ export class GroupRoom extends DurableObject {
     const isAdmin = me.role === "admin";
     const isOwner = att.id === data.meta.adminId; // quien creó el grupo
     const deny = () => this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador del grupo puede hacer eso." });
-    const list = msg.id ? data.lists[msg.id] : null;
+    const found = msg.id ? data.lists[msg.id] : null;
+    // Un cantante solo puede tocar sus propios listados.
+    const list = found && this.canSee(att, found) ? found : null;
+    const ownList = Boolean(list && list.by === att.id);
+    const canManage = isAdmin || ownList; // quitar, notas, renombrar, borrar
     const saveList = async (target) => {
       target.updated = Date.now();
       await this.save("lists");
-      this.broadcast({ type: "list", list: target });
+      this.broadcastList(target);
     };
 
     switch (msg.type) {
       case "list:create": {
-        if (!isAdmin) return deny();
+        // Crean listados los administradores y los cantantes ("Enviar a músicos").
+        if (!isAdmin && !att.singer) return deny();
         if (Object.keys(data.lists).length >= MAX_GROUP_LISTS) {
           this.send(ws, { type: "error", code: "limit", message: "El grupo ya tiene muchos listados. Borra alguno." });
           return;
@@ -711,7 +736,10 @@ export class GroupRoom extends DurableObject {
           name: "Alabanzas", date: "", time: "", note: "",
           ...cleanListFields(msg.list),
           items: cleanItems(msg.list?.items),
-          created: now
+          created: now,
+          by: att.id,
+          byName: me.name,
+          singer: Boolean(att.singer)
         };
         data.lists[created.id] = created;
         await saveList(created);
@@ -719,13 +747,19 @@ export class GroupRoom extends DurableObject {
         return;
       }
       case "list:update":
-        if (!isAdmin) return deny();
         if (!list) return;
+        if (!canManage) return deny();
         Object.assign(list, cleanListFields(msg.fields));
+        // El cantante puede volver a enviar su listado con otras alabanzas.
+        if (Array.isArray(msg.items) && ownList) {
+          const keys = new Map(list.items.map((item) => [item.n, item]));
+          list.items = cleanItems(msg.items).map((item) => ({ ...keys.get(item.n), ...item, k: keys.get(item.n)?.k ?? item.k }));
+          list.items.forEach((item) => { if (item.k === undefined) delete item.k; });
+        }
         return saveList(list);
       case "list:delete":
-        if (!isAdmin) return deny();
         if (!list) return;
+        if (!canManage) return deny();
         delete data.lists[msg.id];
         await this.save("lists");
         this.broadcast({ type: "list-deleted", id: msg.id });
@@ -739,12 +773,12 @@ export class GroupRoom extends DurableObject {
         return saveList(list);
       }
       case "list:remove":
-        if (!isAdmin) return deny();
         if (!list) return;
+        if (!canManage) return deny();
         list.items = list.items.filter((item) => item.n !== Number(msg.n));
         return saveList(list);
       case "list:note": {
-        if (!isAdmin) return deny();
+        if (!canManage) return deny();
         const item = list?.items.find((entry) => entry.n === Number(msg.n));
         if (!item) return;
         const note = cleanText(msg.text, 200).trim();
@@ -769,7 +803,7 @@ export class GroupRoom extends DurableObject {
         return saveList(list);
       }
       case "live:start":
-        if (!isAdmin) return deny();
+        if (!isAdmin || att.singer) return deny();
         // Solo un teléfono dirige: el que tocó "Dirigir".
         for (const socket of this.sockets()) {
           const other = socket.deserializeAttachment();
