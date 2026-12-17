@@ -1,7 +1,7 @@
 {
   "name": "Himnario IBSI",
   "short_name": "Himnario",
-  "description": "Himnario musical IBSI con 220 alabanzas, artistas, listados compartibles y transposición de acordes.",
+  "description": "Himnario musical IBSI con acordes, grupos, listados compartibles y transposición de acordes.",
   "lang": "es",
   "start_url": "./?version=3.7",
   "scope": "./",

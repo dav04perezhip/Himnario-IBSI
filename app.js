@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.20";
+const APP_VERSION = "3.21";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -41,7 +41,8 @@ const STORAGE_KEYS = {
   device: "ibsi-device-v1",
   myName: "ibsi-my-name-v1",
   categories: "ibsi-categories-cache-v1",
-  signalVibrate: "ibsi-signal-vibrate-v1"
+  signalVibrate: "ibsi-signal-vibrate-v1",
+  keepAwake: "ibsi-keep-awake-v1"
 };
 
 const SHARP_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -199,7 +200,8 @@ const elements = {
   categoryChip: document.querySelector("#categoryChip"),
   signalBar: document.querySelector("#signalBar"),
   signalBanner: document.querySelector("#signalBanner"),
-  signalVibrateToggle: document.querySelector("#signalVibrateToggle")
+  signalVibrateToggle: document.querySelector("#signalVibrateToggle"),
+  keepAwakeToggle: document.querySelector("#keepAwakeToggle")
 };
 
 // ---------- Tono y notas de cada alabanza dentro de un listado ----------
@@ -2768,6 +2770,35 @@ function setupEdgeBack() {
   }, { passive: true });
 }
 
+
+// ---------- Pantalla siempre encendida ----------
+//
+// Mientras hay una alabanza abierta, el teléfono no se apaga solo. Al cerrarla, vuelve a lo normal.
+// El sistema suelta el bloqueo cuando la app pasa a segundo plano; al volver se pide otra vez.
+let screenWakeLock = null;
+
+function keepAwakeEnabled() {
+  return readSetting(STORAGE_KEYS.keepAwake, "1") === "1";
+}
+
+async function requestScreenAwake() {
+  if (!("wakeLock" in navigator) || !keepAwakeEnabled()) return;
+  if (elements.viewer.classList.contains("hidden") || document.visibilityState !== "visible") return;
+  if (screenWakeLock && !screenWakeLock.released) return;
+  try {
+    screenWakeLock = await navigator.wakeLock.request("screen");
+    screenWakeLock.addEventListener("release", () => { screenWakeLock = null; });
+  } catch {
+    screenWakeLock = null; // batería baja o el navegador no lo permite: la app sigue normal
+  }
+}
+
+function releaseScreenAwake() {
+  const lock = screenWakeLock;
+  screenWakeLock = null;
+  lock?.release().catch(() => {});
+}
+
 async function init() {
   persistLists();
   wireEvents();
@@ -2849,6 +2880,12 @@ function wireEvents() {
   elements.signalBar.addEventListener("click", onSignalBarClick);
   elements.transposedSheet.addEventListener("click", onSheetClick);
   elements.signalBanner.addEventListener("click", () => elements.signalBanner.classList.toggle("mini"));
+  elements.keepAwakeToggle.checked = keepAwakeEnabled();
+  elements.keepAwakeToggle.addEventListener("change", () => {
+    writeSetting(STORAGE_KEYS.keepAwake, elements.keepAwakeToggle.checked ? "1" : "0");
+    if (elements.keepAwakeToggle.checked) requestScreenAwake();
+    else releaseScreenAwake();
+  });
   elements.signalVibrateToggle.checked = readSetting(STORAGE_KEYS.signalVibrate, "1") === "1";
   elements.signalVibrateToggle.addEventListener("change", () => {
     writeSetting(STORAGE_KEYS.signalVibrate, elements.signalVibrateToggle.checked ? "1" : "0");
@@ -3040,6 +3077,7 @@ function wireEvents() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
+    requestScreenAwake();
     reconnectGroupsIfNeeded();
     if (hymns.length) refreshSharedSongsAndRender();
   });
@@ -3530,6 +3568,7 @@ function openViewer(number, context = { source: "catalog", listId: null }) {
   elements.pageViewport.scrollTo({ top: 0, left: 0 });
   showPinchHintOnce();
   liveBroadcast();
+  requestScreenAwake();
 }
 
 function closeViewer() {
@@ -3537,6 +3576,7 @@ function closeViewer() {
   const shouldReopenShared = viewerContext.source === "shared" && reopenSharedModalAfterViewer;
 
   elements.viewer.classList.add("hidden");
+  releaseScreenAwake();
   elements.transposedSheet.replaceChildren();
   document.body.style.overflow = "";
   document.body.classList.remove("viewer-open");

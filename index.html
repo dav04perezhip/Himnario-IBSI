@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#123f46">
-  <meta name="description" content="Himnario IBSI con 220 alabanzas, transposición, listados personales y enlaces compartibles.">
+  <meta name="description" content="Himnario IBSI con acordes, transposición, listados personales y enlaces compartibles.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Himnario IBSI">
@@ -18,10 +18,10 @@
   <meta name="twitter:title" content="Himnario IBSI">
   <meta name="twitter:description" content="Abre y guarda un listado compartido de alabanzas.">
 
-  <link rel="manifest" href="manifest.webmanifest?v=3.20">
+  <link rel="manifest" href="manifest.webmanifest?v=3.21">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="icon" href="assets/icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=3.20">
+  <link rel="stylesheet" href="styles.css?v=3.21">
   <script>
     // Tema elegido en Ajustes (se aplica antes de pintar para que no parpadee).
     try {
@@ -247,6 +247,17 @@
       </div>
 
       <div class="settings-group">
+        <h3>Pantalla</h3>
+        <label class="setting-row toggle-row">
+          <span>
+            <strong>Mantener la pantalla encendida</strong>
+            <p>Mientras tienes una alabanza abierta, el teléfono no se apaga solo.</p>
+          </span>
+          <input id="keepAwakeToggle" type="checkbox" checked>
+        </label>
+      </div>
+
+      <div class="settings-group">
         <h3>Grupos</h3>
         <label class="setting-row toggle-row">
           <span>
@@ -267,7 +278,7 @@
         <h3>Acerca de</h3>
         <div class="setting-row">
           <div>
-            <strong class="eyebrow-version">Versión 3.20</strong>
+            <strong class="eyebrow-version">Versión 3.21</strong>
             <p>Las actualizaciones se instalan solas al abrir la app con internet.</p>
           </div>
           <span id="connectionState" class="status-pill">Comprobando conexión…</span>
@@ -439,8 +450,8 @@ Majestad, adora a su majestad"></textarea>
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="chordpro.js?v=3.20" defer></script>
-  <script src="tips.js?v=3.20" defer></script>
-  <script src="app.js?v=3.20" defer></script>
+  <script src="chordpro.js?v=3.21" defer></script>
+  <script src="tips.js?v=3.21" defer></script>
+  <script src="app.js?v=3.21" defer></script>
 </body>
 </html>
