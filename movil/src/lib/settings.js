@@ -13,6 +13,7 @@ export const settingsStore = createStore({
   fontScale: 1,
   keepAwake: true,
   vibrate: true,
+  theme: "auto", // "auto" | "light" | "dark"
   role: "", // "musico" | "cantante"
   roleDay: "",
   myName: "",

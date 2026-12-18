@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { Viewer } from "../../components/Viewer";
+import { useIsAdmin } from "../../lib/admin";
 import { openAddToList } from "../../components/AddToList";
 import { showSheet } from "../../components/Sheet";
 import { hymnByNumber, useCatalog } from "../../lib/catalog";
@@ -31,6 +32,7 @@ export default function HymnScreen() {
   useCatalog();
   const hymn = hymnByNumber(number);
   const singer = useSettings((s) => s.role === "cantante");
+  const admin = useIsAdmin();
   useSettings((s) => s.transpose[number]);
   const personal = useList(ctx === "list" ? params.listId : null);
   const group = useGroup(ctx === "group" ? params.code : null);
@@ -94,6 +96,11 @@ export default function HymnScreen() {
           title: directing ? "🔴 Dirigiendo" : `Alabanza ${hymn.number}`,
           headerRight: () => (
             <View style={styles.headerButtons}>
+              {admin && !directing && !singer ? (
+                <Pressable hitSlop={8} onPress={() => router.push(`/editar?number=${hymn.number}`)} style={styles.headerButton}>
+                  <Text style={styles.headerText}>Corregir</Text>
+                </Pressable>
+              ) : null}
               {canDirect ? (
                 <Pressable hitSlop={8} onPress={() => startDirecting(group.code)} style={styles.headerButton}>
                   <Text style={styles.headerText}>Dirigir</Text>

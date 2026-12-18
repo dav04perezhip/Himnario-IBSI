@@ -31,6 +31,7 @@ let started = false;
 
 function cleanSong(s) {
   return {
+    ...(s.id ? { id: String(s.id) } : {}),
     number: Number(s.number),
     title: String(s.title || ""),
     artist: String(s.artist || ""),

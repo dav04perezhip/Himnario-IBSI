@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.22";
+const APP_VERSION = "3.23";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -4750,6 +4750,8 @@ function markSection(label) {
 
   // En una línea vacía: se usa la siguiente línea con texto.
   while (row < lines.length - 1 && !lines[row].trim()) row += 1;
+  // En la letra de una línea con acordes arriba: la parte empieza en la línea de los acordes.
+  if (row > 0 && !ChordPro.isChordLine(lines[row] || "") && ChordPro.isChordLine(lines[row - 1])) row -= 1;
 
   let labelRow = -1;
   if (SECTION_LABEL_LINE.test(lines[row] || "")) labelRow = row;
@@ -5361,35 +5363,12 @@ function buildSharedListUrl(list) {
   return `${window.location.origin}${window.location.pathname}#list=${encoded}`;
 }
 
+// Mensaje corto para WhatsApp: nombre, fecha y cuántas alabanzas; el enlace abre el listado completo.
 function buildWhatsAppShareText(list) {
-  const visibleHymns = list.hymns
-    .map((number) => hymns.find((item) => item.number === number))
-    .filter(Boolean);
-
-  const maximumLines = 30;
-  const lines = visibleHymns
-    .slice(0, maximumLines)
-    .map((hymn, index) => {
-      const artist = hymn.artist ? ` — ${hymn.artist}` : "";
-      const key = hymnKeyLabel(hymn, listShift(list, hymn.number));
-      const note = list.notes?.[hymn.number] ? `\n    📝 ${list.notes[hymn.number]}` : "";
-      return `${index + 1}. ${hymn.number}. ${hymn.title}${artist} (${key})${note}`;
-    });
-
-  if (visibleHymns.length > maximumLines) {
-    lines.push(`… y ${visibleHymns.length - maximumLines} alabanzas más`);
-  }
-
-  return [
-    "🎶 *Himnario IBSI*",
-    `📋 *${displayListName(list)}*`,
-    ...(formatListWhen(list) ? [`📅 ${formatListWhen(list)}`] : []),
-    ...(list.note ? [`📝 ${list.note}`] : []),
-    "",
-    ...lines,
-    "",
-    "Abre el enlace para ver el listado y guardarlo en tu aplicación:"
-  ].join("\n");
+  const count = list.hymns.filter((number) => hymns.some((item) => item.number === number)).length;
+  const when = formatListWhen(list);
+  const details = [when, `${count} alabanza${count === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+  return `🎶 *${displayListName(list)}*\n${details}`;
 }
 
 async function copyShareContent(content) {

@@ -4,11 +4,12 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { useTheme } from "../lib/theme";
-import { loadSettings } from "../lib/settings";
+import { applyThemeChoice, useTheme } from "../lib/theme";
+import { loadSettings, settingsStore } from "../lib/settings";
 import { loadLists } from "../lib/lists";
 import { connectAllGroups, loadGroups, reconnectGroupsIfNeeded } from "../lib/groups";
 import { refreshShared, startCatalog } from "../lib/catalog";
+import { loadAdmin } from "../lib/admin";
 import { SheetHost } from "../components/Sheet";
 import { ToastHost } from "../components/Toast";
 import { LiveBar } from "../components/LiveBar";
@@ -21,7 +22,8 @@ export default function RootLayout() {
   useEffect(() => {
     (async () => {
       await loadSettings();
-      await Promise.all([loadLists(), loadGroups()]);
+      applyThemeChoice(settingsStore.get().theme);
+      await Promise.all([loadLists(), loadGroups(), loadAdmin()]);
       setReady(true);
       startCatalog();
       connectAllGroups();
@@ -64,6 +66,7 @@ export default function RootLayout() {
         <Stack.Screen name="grupo/[code]/index" options={{ title: "Grupo" }} />
         <Stack.Screen name="grupo/[code]/listado/[listId]" options={{ title: "Listado del grupo" }} />
         <Stack.Screen name="elegir" options={{ title: "Agregar alabanzas", presentation: "modal" }} />
+        <Stack.Screen name="editar" options={{ title: "Agregar alabanza" }} />
       </Stack>
       <LiveBar />
       <SheetHost />

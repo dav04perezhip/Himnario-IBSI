@@ -1,7 +1,7 @@
 // Alabanzas: todas, con búsqueda por número, título o letra, y filtro por categoría.
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { router } from "expo-router";
+import { Tabs, router } from "expo-router";
 import { searchHymns, useCatalog } from "../../lib/catalog";
 import { transposeKey } from "../../lib/chords";
 import { useSettings } from "../../lib/settings";
@@ -18,14 +18,38 @@ export default function CatalogScreen() {
   const [category, setCategory] = useState("");
   const styles = useMemo(() => makeStyles(theme), [theme]);
 
+  // Originales = las del himnario; Nuevas = las que publicaron los administradores.
+  const hasNew = hymns.some((h) => h.shared);
+  const chips = [
+    { id: "", name: "Todas" },
+    ...(hasNew ? [{ id: "__orig", name: "Originales" }, { id: "__new", name: "Nuevas" }] : []),
+    ...categories
+  ];
+
   const { results, snippets } = useMemo(() => {
-    const active = categories.find((c) => c.id === category);
-    const base = active ? hymns.filter((h) => active.numbers.has(h.number)) : hymns;
+    let base = hymns;
+    if (category === "__orig") base = hymns.filter((h) => !h.shared);
+    else if (category === "__new") base = hymns.filter((h) => h.shared);
+    else {
+      const active = categories.find((c) => c.id === category);
+      if (active) base = hymns.filter((h) => active.numbers.has(h.number));
+    }
     return searchHymns(base, query);
   }, [hymns, categories, category, query]);
 
   return (
     <View style={styles.screen}>
+      <Tabs.Screen
+        options={{
+          headerRight: singer
+            ? undefined
+            : () => (
+                <Pressable hitSlop={8} onPress={() => router.push("/editar")} style={styles.headerAdd} accessibilityLabel="Agregar una alabanza">
+                  <Text style={styles.headerAddText}>＋ Agregar</Text>
+                </Pressable>
+              )
+        }}
+      />
       <View style={styles.searchBox}>
         <TextInput
           style={styles.search}
@@ -40,7 +64,7 @@ export default function CatalogScreen() {
       </View>
       <View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
-          {[{ id: "", name: "Todas" }, ...categories].map((c) => (
+          {chips.map((c) => (
             <Pressable key={c.id || "all"} onPress={() => setCategory(c.id)} style={[styles.chip, category === c.id && styles.chipActive]}>
               <Text style={[styles.chipText, category === c.id && styles.chipTextActive]}>{c.name}</Text>
             </Pressable>
@@ -87,6 +111,8 @@ function makeStyles(t) {
       color: t.text
     },
     chips: { paddingHorizontal: 14, paddingTop: 10, gap: 8 },
+    headerAdd: { marginRight: 12, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.16)" },
+    headerAddText: { color: t.onPrimary, fontSize: 15, fontWeight: "800" },
     chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
     chipActive: { backgroundColor: t.primary, borderColor: t.primary },
     chipText: { color: t.text, fontWeight: "600", fontSize: 14 },

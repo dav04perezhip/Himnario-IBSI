@@ -1,5 +1,6 @@
 // Colores de la versión web (styles.css), en claro y oscuro según el teléfono.
-import { useColorScheme } from "react-native";
+import { Appearance, useColorScheme } from "react-native";
+import { useSettings } from "./settings";
 
 const light = {
   dark: false,
@@ -35,6 +36,19 @@ const dark = {
   live: "#e05555"
 };
 
+// Ajustes → Apariencia: Automático (como el teléfono), Claro u Oscuro.
 export function useTheme() {
-  return useColorScheme() === "dark" ? dark : light;
+  const system = useColorScheme();
+  const mode = useSettings((s) => s.theme || "auto");
+  const scheme = mode === "auto" ? system : mode;
+  return scheme === "dark" ? dark : light;
+}
+
+// También el teclado y los controles del sistema siguen la elección.
+export function applyThemeChoice(mode) {
+  try {
+    Appearance.setColorScheme?.(mode === "light" || mode === "dark" ? mode : "unspecified");
+  } catch {
+    // En la versión web no existe.
+  }
 }

@@ -251,6 +251,36 @@ export function Viewer({ hymn, shift, onShift, nav, note, singer, director, foll
   );
 }
 
+// La letra tal como se verá en la alabanza (mismos colores, tamaños y acordes), para la vista previa
+// mientras se escribe o corrige una alabanza.
+export function HymnPreview({ hymn, shift = 0 }) {
+  const theme = useTheme();
+  const scale = useSettings((s) => s.fontScale);
+  const styles = useMemo(() => makeStyles(theme, scale), [theme, scale]);
+  const stanzas = useMemo(() => groupStanzas(parse(hymn?.cho).lines), [hymn]);
+  if (!hymn) return null;
+  const chord = (value) => transposeChordToken(value, shift, hymn.preferFlats);
+  return (
+    <View>
+      {hymn.title ? <Text style={styles.title}>{hymn.title}</Text> : null}
+      {hymn.artist ? <Text style={styles.artist}>{hymn.artist}</Text> : null}
+      {stanzas.map((group, index) => (
+        <View
+          key={index}
+          style={[styles.stanza, group.kind === "chorus" && styles.chorus, group.kind === "note" && styles.note]}
+        >
+          {group.label && !group.hideLabel ? (
+            <Text style={styles.label}>{group.repeat ? `${group.label} (otra vez)` : group.label}</Text>
+          ) : null}
+          {group.lines.map((line, lineIndex) => (
+            <Line key={lineIndex} segments={line.segments} chord={chord} styles={styles} showChords />
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function firstWords(group) {
   const line = group.lines.find((l) => l.segments.some((s) => s.text.trim()));
   const words = line ? line.segments.map((s) => s.text).join("").trim() : "";

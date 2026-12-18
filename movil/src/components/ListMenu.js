@@ -3,7 +3,7 @@ import { Share } from "react-native";
 import { router } from "expo-router";
 import { deleteList, duplicateList, formatListDate, getList, listShift, renameList, setListDate } from "../lib/lists";
 import { groupsStore, isAdminOf, sendPersonalListToGroup } from "../lib/groups";
-import { hymnByNumber } from "../lib/catalog";
+import { hymnByNumber, PUBLIC_URL } from "../lib/catalog";
 import { transposeKey } from "../lib/chords";
 import { isSinger } from "../lib/settings";
 import { showToast } from "../lib/toast";
@@ -49,6 +49,50 @@ export function listAsText(list) {
   });
   const date = list.date ? ` · ${formatListDate(list.date)}` : "";
   return `${list.name}${date}\n\n${lines.join("\n")}`;
+}
+
+// Base64 para URL de un texto con acentos (igual que la web).
+function base64Url(text) {
+  const bytes = unescape(encodeURIComponent(text));
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes.charCodeAt(i);
+    const b = i + 1 < bytes.length ? bytes.charCodeAt(i + 1) : NaN;
+    const c = i + 2 < bytes.length ? bytes.charCodeAt(i + 2) : NaN;
+    out += chars[a >> 2] + chars[((a & 3) << 4) | (isNaN(b) ? 0 : b >> 4)];
+    if (!isNaN(b)) out += chars[((b & 15) << 2) | (isNaN(c) ? 0 : c >> 6)];
+    if (!isNaN(c)) out += chars[c & 63];
+  }
+  return out;
+}
+
+// El mismo enlace que hace la web: al abrirlo se ve el listado completo y se puede guardar.
+export function listShareUrl(list) {
+  const keys = Object.fromEntries(Object.entries(list.keys || {}).filter(([, v]) => v));
+  const notes = Object.fromEntries(Object.entries(list.notes || {}).filter(([, v]) => v));
+  const payload = {
+    v: 1,
+    n: String(list.name || "Listado").slice(0, 80),
+    h: list.hymns,
+    ...(list.date ? { d: list.date } : {}),
+    ...(Object.keys(keys).length ? { k: keys } : {}),
+    ...(Object.keys(notes).length ? { o: notes } : {})
+  };
+  return `${PUBLIC_URL}#list=${base64Url(JSON.stringify(payload))}`;
+}
+
+// Mensaje corto para WhatsApp: nombre, fecha y cuántas alabanzas, y el enlace.
+export function shareList(list) {
+  if (!list?.hymns?.length) {
+    showToast("Agrega al menos una alabanza antes de compartir.");
+    return;
+  }
+  const count = list.hymns.length;
+  const details = [list.date ? formatListDate(list.date) : "", `${count} alabanza${count === 1 ? "" : "s"}`]
+    .filter(Boolean)
+    .join(" · ");
+  Share.share({ message: `🎶 *${list.name}*\n${details}\n${listShareUrl(list)}` }).catch(() => {});
 }
 
 export function openSendToGroup(list) {
@@ -103,7 +147,8 @@ export function openListMenu(list, { onDeleted } = {}) {
           if (copy) router.push(`/listado/${copy.id}`);
         }
       },
-      { label: "Compartir como texto", onPress: () => Share.share({ message: listAsText(getList(list.id) || list) }).catch(() => {}) },
+      { label: "📲 Compartir por WhatsApp", onPress: () => shareList(getList(list.id) || list) },
+      { label: "Copiar como texto", onPress: () => Share.share({ message: listAsText(getList(list.id) || list) }).catch(() => {}) },
       {
         label: "Borrar listado",
         destructive: true,

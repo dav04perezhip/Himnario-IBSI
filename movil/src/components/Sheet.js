@@ -39,6 +39,12 @@ export function SheetHost() {
 
   if (!sheet) return null;
 
+  // Cerrar sin confirmar (fondo, Cancelar o el botón Atrás).
+  const cancel = () => {
+    sheet.onCancel?.();
+    closeSheet();
+  };
+
   const confirm = async () => {
     if (busy) return;
     setBusy(true);
@@ -54,9 +60,9 @@ export function SheetHost() {
   };
 
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={closeSheet}>
+    <Modal transparent animationType="slide" visible onRequestClose={cancel}>
       <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={closeSheet} accessibilityLabel="Cerrar" />
+        <Pressable style={StyleSheet.absoluteFill} onPress={cancel} accessibilityLabel="Cerrar" />
         <View style={[styles.card, { paddingBottom: 16 + insets.bottom }]}>
           <View style={styles.handle} />
           {sheet.title ? <Text style={styles.title}>{sheet.title}</Text> : null}
@@ -76,6 +82,7 @@ export function SheetHost() {
                   autoCorrect={false}
                   autoFocus={index === 0 && !input.value}
                   multiline={Boolean(input.multiline)}
+                  secureTextEntry={Boolean(input.secure)}
                   returnKeyType={index === sheet.inputs.length - 1 ? "done" : "next"}
                   onSubmitEditing={index === sheet.inputs.length - 1 && !input.multiline ? confirm : undefined}
                 />
@@ -100,7 +107,7 @@ export function SheetHost() {
               </Pressable>
             ))}
           </ScrollView>
-          <Pressable style={styles.cancel} onPress={closeSheet}>
+          <Pressable style={styles.cancel} onPress={cancel}>
             <Text style={styles.cancelText}>Cancelar</Text>
           </Pressable>
         </View>

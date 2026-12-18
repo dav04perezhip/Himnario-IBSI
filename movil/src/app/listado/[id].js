@@ -8,7 +8,7 @@ import { useSettings } from "../../lib/settings";
 import { useTheme } from "../../lib/theme";
 import { HymnRow } from "../../components/HymnRow";
 import { Button, Empty, MenuButton } from "../../components/ui";
-import { openListMenu, openSendToGroup } from "../../components/ListMenu";
+import { openListMenu, openSendToGroup, shareList } from "../../components/ListMenu";
 import { showSheet } from "../../components/Sheet";
 
 const later = (fn) => setTimeout(fn, 350);
@@ -65,6 +65,9 @@ export default function ListScreen() {
           <Button label="＋ Agregar" kind="soft" style={{ flex: 1 }} onPress={() => router.push(`/elegir?target=list&listId=${list.id}`)} />
           {list.hymns.length ? <Button label="▶ Empezar" style={{ flex: 1 }} onPress={() => open(list.hymns[0])} /> : null}
         </View>
+        {list.hymns.length ? (
+          <Button label="📲 Compartir por WhatsApp" kind="soft" style={{ marginTop: 10 }} onPress={() => shareList(list)} />
+        ) : null}
         {singer && list.hymns.length ? (
           <Button
             label={Object.keys(list.sentTo || {}).length ? "🎤 Enviar los cambios a músicos" : "🎤 Enviar a músicos"}

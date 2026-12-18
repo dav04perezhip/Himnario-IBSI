@@ -1,13 +1,15 @@
 // Ajustes: modo del día, pantalla, señales, nombre y actualizar las alabanzas.
-import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import Constants from "expo-constants";
 import { refreshShared, useCatalog } from "../../lib/catalog";
 import { setFontScale, updateSettings, useSettings } from "../../lib/settings";
 import { showToast } from "../../lib/toast";
-import { useTheme } from "../../lib/theme";
+import { applyThemeChoice, useTheme } from "../../lib/theme";
 import { Button, Card, SectionTitle } from "../../components/ui";
 import { openRolePicker } from "../../components/RolePicker";
-import { showSheet } from "../../components/Sheet";
+import { confirmSheet, showSheet } from "../../components/Sheet";
+import { router } from "expo-router";
+import { signInAdmin, signOutAdmin, useIsAdmin } from "../../lib/admin";
 
 function Row({ title, text, value, onChange }) {
   const t = useTheme();
@@ -30,6 +32,8 @@ export default function SettingsScreen() {
   const vibrate = useSettings((s) => s.vibrate);
   const myName = useSettings((s) => s.myName);
   const fontScale = useSettings((s) => s.fontScale);
+  const themeMode = useSettings((s) => s.theme || "auto");
+  const admin = useIsAdmin();
 
   return (
     <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content}>
@@ -44,6 +48,25 @@ export default function SettingsScreen() {
             : "Ves la letra con acordes, cambias tonos y sigues al director."}
         </Text>
         <Button label="Cambiar de modo" kind="soft" style={{ marginTop: 12 }} onPress={openRolePicker} />
+      </Card>
+
+      <SectionTitle>Apariencia</SectionTitle>
+      <Card>
+        <View style={[styles.segment, { backgroundColor: t.surfaceSoft }]}>
+          {[["auto", "Automático"], ["light", "☀️ Claro"], ["dark", "🌙 Oscuro"]].map(([value, label]) => (
+            <Pressable
+              key={value}
+              onPress={() => {
+                updateSettings({ theme: value });
+                applyThemeChoice(value);
+              }}
+              style={[styles.segmentItem, themeMode === value && { backgroundColor: t.surface }]}
+            >
+              <Text style={[styles.segmentText, { color: themeMode === value ? t.text : t.muted }]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={[styles.rowText, { color: t.muted, marginTop: 8 }]}>Automático sigue el modo claro u oscuro de tu teléfono.</Text>
       </Card>
 
       <SectionTitle>Pantalla</SectionTitle>
@@ -91,6 +114,47 @@ export default function SettingsScreen() {
         />
       </Card>
 
+      <SectionTitle>Administrador</SectionTitle>
+      <Card>
+        <Text style={[styles.rowTitle, { color: t.text }]}>{admin ? "✅ Eres administrador en este teléfono" : "Publicar y corregir alabanzas"}</Text>
+        <Text style={[styles.rowText, { color: t.muted }]}>
+          {admin
+            ? "Puedes publicar alabanzas nuevas para todos (Alabanzas → ＋ Agregar) y corregir cualquiera (botón Corregir al abrirla)."
+            : "Con la clave de administrador puedes publicar alabanzas nuevas para todos y corregir las que ya están."}
+        </Text>
+        {admin ? (
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+            <Button label="＋ Agregar alabanza" style={{ flex: 1 }} onPress={() => router.push("/editar")} />
+            <Button
+              label="Salir"
+              kind="soft"
+              onPress={() => confirmSheet({
+                title: "¿Salir del modo administrador?",
+                message: "Se borra la clave de este teléfono. La puedes volver a escribir cuando quieras.",
+                confirmLabel: "Sí, salir",
+                onConfirm: () => signOutAdmin()
+              })}
+            />
+          </View>
+        ) : (
+          <Button
+            label="Soy administrador"
+            kind="soft"
+            style={{ marginTop: 12 }}
+            onPress={() => showSheet({
+              title: "Clave de administrador",
+              message: "Se guarda cifrada en este teléfono.",
+              inputs: [{ key: "pin", label: "Clave", secure: true, autoCapitalize: "none", maxLength: 64 }],
+              confirmLabel: "Entrar",
+              onConfirm: async ({ pin }) => {
+                await signInAdmin(pin);
+                showToast("Listo: ya eres administrador en este teléfono.");
+              }
+            })}
+          />
+        )}
+      </Card>
+
       <SectionTitle>Alabanzas</SectionTitle>
       <Card>
         <Text style={[styles.rowTitle, { color: t.text }]}>{hymns.length} alabanzas en el teléfono</Text>
@@ -112,6 +176,9 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  segment: { flexDirection: "row", borderRadius: 14, padding: 4 },
+  segmentItem: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center" },
+  segmentText: { fontSize: 14, fontWeight: "800" },
   content: { padding: 14, paddingBottom: 120 },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   rowTitle: { fontSize: 16, fontWeight: "800" },

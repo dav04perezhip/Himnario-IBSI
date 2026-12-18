@@ -66,6 +66,35 @@ export function deleteList(id) {
   persist();
 }
 
+function todayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// Un listado ya pasó si su fecha es anterior a hoy (los que no tienen fecha nunca pasan).
+export function isPastList(list) {
+  return Boolean(list.date) && list.date < todayIso();
+}
+
+// Próximos: primero los que tienen fecha (el más cercano arriba), luego los sin fecha.
+// Pasados: el más reciente arriba.
+export function splitLists(lists) {
+  const upcoming = lists
+    .filter((list) => !isPastList(list))
+    .sort((a, b) => {
+      if (a.date && b.date) return a.date.localeCompare(b.date);
+      if (a.date || b.date) return a.date ? -1 : 1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+  const past = lists.filter(isPastList).sort((a, b) => b.date.localeCompare(a.date));
+  return { upcoming, past };
+}
+
+export function deletePastLists() {
+  listsStore.set((lists) => lists.filter((list) => !isPastList(list)));
+  persist();
+}
+
 export function duplicateList(id) {
   const source = getList(id);
   if (!source) return null;
