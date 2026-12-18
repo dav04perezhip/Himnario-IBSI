@@ -18,6 +18,8 @@
 //   POST   /groups            → crear un grupo: devuelve { code } (quien lo crea es el administrador)
 //   GET    /groups/:code      → ¿existe el grupo? (nombre y número de miembros)
 //   GET    /groups/:code/ws   → WebSocket del grupo (listados, historial y dirección en vivo)
+//   POST   /lists             → guardar un listado para compartir: devuelve { code } (enlace corto)
+//   GET    /lists/:code       → el listado compartido
 //
 // GET /songs también devuelve `fixes`: las correcciones de las originales.
 //
@@ -50,6 +52,9 @@ export default {
       }
       const liveMatch = /^\/live\/([A-Za-z0-9]{4,8})(\/ws)?$/.exec(path);
 
+      if (request.method === "POST" && path === "/lists") return shareList(request, env, cors);
+      const sharedListMatch = /^\/lists\/([A-Za-z0-9]{8})$/.exec(path);
+      if (request.method === "GET" && sharedListMatch) return getSharedList(sharedListMatch[1], env, cors);
       if (request.method === "POST" && path === "/live") return createLive(env, cors);
       if (request.method === "POST" && path === "/groups") return createGroup(request, env, cors);
       const groupMatch = /^\/groups\/([A-Za-z0-9]{6})(\/ws)?$/.exec(path);
@@ -297,6 +302,54 @@ async function deleteSong(id, env, cors) {
   ]);
 
   return json({ ok: true, removedNumber: target.number }, 200, cors);
+}
+
+// ---------- Listados compartidos (enlace corto) ----------
+// El mismo listado siempre da el mismo código (sale de su contenido), así no se repiten.
+
+const MAX_SHARED_LIST = 8000;
+
+function cleanSharedList(raw) {
+  if (!raw || typeof raw !== "object" || raw.v !== 1 || !Array.isArray(raw.h)) return null;
+  const hymns = [...new Set(raw.h.map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 10000))].slice(0, 60);
+  if (!hymns.length) return null;
+  const list = { v: 1, n: cleanText(raw.n, 80).trim() || "Listado", h: hymns };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(raw.d || ""))) list.d = String(raw.d);
+  if (/^\d{2}:\d{2}$/.test(String(raw.t || ""))) list.t = String(raw.t);
+  const keys = {};
+  const notes = {};
+  hymns.forEach((n) => {
+    const key = Number(raw.k?.[n]);
+    if (Number.isInteger(key) && key >= -11 && key <= 11 && key !== 0) keys[n] = key;
+    const note = cleanText(raw.o?.[n], 200).trim();
+    if (note) notes[n] = note;
+  });
+  if (Object.keys(keys).length) list.k = keys;
+  if (Object.keys(notes).length) list.o = notes;
+  const message = cleanText(raw.m, 300).trim();
+  if (message) list.m = message;
+  return list;
+}
+
+async function shareList(request, env, cors) {
+  const body = await readJson(request);
+  const list = cleanSharedList(body);
+  if (!list) return json({ error: "Listado no válido" }, 400, cors);
+  const data = JSON.stringify(list);
+  if (data.length > MAX_SHARED_LIST) return json({ error: "El listado es demasiado grande" }, 400, cors);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)));
+  let code = "";
+  for (let i = 0; i < 8; i += 1) code += LIVE_CODE_CHARS[digest[i] % LIVE_CODE_CHARS.length];
+  await env.DB.prepare("INSERT OR IGNORE INTO shared_lists (code, data, created_at) VALUES (?1, ?2, ?3)")
+    .bind(code, data, Date.now())
+    .run();
+  return json({ code }, 200, cors);
+}
+
+async function getSharedList(code, env, cors) {
+  const row = await env.DB.prepare("SELECT data FROM shared_lists WHERE code = ?1").bind(code.toUpperCase()).first();
+  if (!row) return json({ error: "Ese listado ya no existe" }, 404, cors);
+  return json({ list: JSON.parse(row.data) }, 200, cors);
 }
 
 // ---------- Modo director ----------

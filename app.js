@@ -3107,7 +3107,7 @@ async function init() {
     showMoveBannerIfOldAddress();
 
     const receivedSongs = /^#songs=/.test(window.location.hash);
-    const sharedPayload = receivedSongs ? null : parseSharedListFromHash();
+    const sharedPayload = receivedSongs ? null : await parseSharedListFromHash();
     if (receivedSongs) {
       await receiveSharedSongs();
     } else if (sharedPayload) {
@@ -3650,6 +3650,7 @@ function renderActiveList() {
   elements.emptySetlist.classList.toggle("hidden", activeList.hymns.length > 0);
   elements.clearSetlistButton.classList.toggle("hidden", activeList.hymns.length === 0);
   elements.shareListButton.disabled = activeList.hymns.length === 0;
+  prefetchShortListUrl(activeList);
   elements.playListButton.disabled = activeList.hymns.length === 0;
 
   const fragment = document.createDocumentFragment();
@@ -5321,7 +5322,7 @@ async function shareActiveList() {
     return;
   }
 
-  const shareUrl = buildSharedListUrl(list);
+  const shareUrl = await buildShortListUrl(list);
   const shareText = buildWhatsAppShareText(list);
 
   try {
@@ -5348,8 +5349,46 @@ async function shareActiveList() {
   }
 }
 
-function buildSharedListUrl(list) {
-  const payload = {
+// Enlace corto: se guarda el listado en el servidor y el enlace lleva solo su código.
+// Sin internet se usa el enlace largo de siempre.
+// Se prepara al abrir el listado, para que al tocar Compartir el menú salga al instante
+// (en iPhone, Safari solo deja abrirlo justo después del toque).
+const shortListUrls = new Map();
+
+function prefetchShortListUrl(list) {
+  if (!list?.hymns?.length) return;
+  const key = JSON.stringify(sharedListPayload(list));
+  if (shortListUrls.has(key)) return;
+  shortListUrls.set(key, buildShortListUrl(list, true));
+}
+
+async function buildShortListUrl(list, fresh = false) {
+  const key = JSON.stringify(sharedListPayload(list));
+  if (!fresh && shortListUrls.has(key)) {
+    const cached = await shortListUrls.get(key);
+    if (cached) return cached;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(`${SHARED_API}/lists`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sharedListPayload(list)),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    const data = await response.json();
+    if (response.ok && data.code) return `${window.location.origin}${window.location.pathname}#l=${data.code}`;
+  } catch {
+    // Se usa el enlace largo.
+  }
+  if (fresh) shortListUrls.delete(key);
+  return fresh ? null : buildSharedListUrl(list);
+}
+
+function sharedListPayload(list) {
+  return {
     v: 1,
     n: displayListName(list).slice(0, 80),
     h: list.hymns,
@@ -5359,16 +5398,24 @@ function buildSharedListUrl(list) {
     ...(Object.keys(list.notes || {}).length ? { o: list.notes } : {}),
     ...(list.note ? { m: list.note.slice(0, 300) } : {})
   };
-  const encoded = encodeSharePayload(payload);
+}
+
+function buildSharedListUrl(list) {
+  const encoded = encodeSharePayload(sharedListPayload(list));
   return `${window.location.origin}${window.location.pathname}#list=${encoded}`;
 }
 
-// Mensaje corto para WhatsApp: nombre, fecha y cuántas alabanzas; el enlace abre el listado completo.
+// Mensaje para WhatsApp: nombre, fecha, las alabanzas en orden (con su tono para los músicos)
+// y el enlace corto que abre el listado completo.
 function buildWhatsAppShareText(list) {
-  const count = list.hymns.filter((number) => hymns.some((item) => item.number === number)).length;
+  const items = list.hymns.map((number) => hymns.find((item) => item.number === number)).filter(Boolean);
   const when = formatListWhen(list);
-  const details = [when, `${count} alabanza${count === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
-  return `🎶 *${displayListName(list)}*\n${details}`;
+  const details = [when, `${items.length} alabanza${items.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+  const lines = items.map((hymn, index) => {
+    const key = isSinger() ? "" : ` (${hymnKeyLabel(hymn, listShift(list, hymn.number))})`;
+    return `${index + 1}. ${hymn.title}${key}`;
+  });
+  return [`🎶 *${displayListName(list)}*`, details, "", ...lines].join("\n");
 }
 
 async function copyShareContent(content) {
@@ -5411,12 +5458,22 @@ function decodeSharePayload(encoded) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function parseSharedListFromHash() {
-  const match = window.location.hash.match(/^#list=([A-Za-z0-9_-]+)$/);
-  if (!match) return null;
+// Enlace corto (#l=CODIGO): el listado está guardado en el servidor.
+// Enlace largo (#list=…): el listado va dentro del enlace (los que ya se enviaron antes siguen sirviendo).
+async function parseSharedListFromHash() {
+  const short = window.location.hash.match(/^#l=([A-Za-z0-9]{8})$/);
+  const match = short ? null : window.location.hash.match(/^#list=([A-Za-z0-9_-]+)$/);
+  if (!short && !match) return null;
 
   try {
-    const payload = decodeSharePayload(match[1]);
+    let payload;
+    if (short) {
+      const response = await fetch(`${SHARED_API}/lists/${short[1]}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Listado no encontrado.");
+      payload = (await response.json()).list;
+    } else {
+      payload = decodeSharePayload(match[1]);
+    }
     if (!payload || payload.v !== 1 || !Array.isArray(payload.h)) {
       throw new Error("Formato de listado no válido.");
     }

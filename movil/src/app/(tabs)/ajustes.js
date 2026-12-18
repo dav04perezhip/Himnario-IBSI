@@ -10,6 +10,7 @@ import { openRolePicker } from "../../components/RolePicker";
 import { confirmSheet, showSheet } from "../../components/Sheet";
 import { router } from "expo-router";
 import { signInAdmin, signOutAdmin, useIsAdmin } from "../../lib/admin";
+import { HYMN_EDITING } from "../../lib/features";
 
 function Row({ title, text, value, onChange }) {
   const t = useTheme();
@@ -114,6 +115,8 @@ export default function SettingsScreen() {
         />
       </Card>
 
+      {HYMN_EDITING ? (
+      <>
       <SectionTitle>Administrador</SectionTitle>
       <Card>
         <Text style={[styles.rowTitle, { color: t.text }]}>{admin ? "✅ Eres administrador en este teléfono" : "Publicar y corregir alabanzas"}</Text>
@@ -154,6 +157,8 @@ export default function SettingsScreen() {
           />
         )}
       </Card>
+      </>
+      ) : null}
 
       <SectionTitle>Alabanzas</SectionTitle>
       <Card>

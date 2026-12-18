@@ -7,6 +7,7 @@ import { transposeKey } from "../../lib/chords";
 import { useSettings } from "../../lib/settings";
 import { useTheme } from "../../lib/theme";
 import { HymnRow } from "../../components/HymnRow";
+import { HYMN_EDITING } from "../../lib/features";
 import { openAddToList } from "../../components/AddToList";
 
 export default function CatalogScreen() {
@@ -41,7 +42,7 @@ export default function CatalogScreen() {
     <View style={styles.screen}>
       <Tabs.Screen
         options={{
-          headerRight: singer
+          headerRight: singer || !HYMN_EDITING
             ? undefined
             : () => (
                 <Pressable hitSlop={8} onPress={() => router.push("/editar")} style={styles.headerAdd} accessibilityLabel="Agregar una alabanza">

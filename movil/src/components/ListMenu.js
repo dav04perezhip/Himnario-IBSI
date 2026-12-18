@@ -3,7 +3,7 @@ import { Share } from "react-native";
 import { router } from "expo-router";
 import { deleteList, duplicateList, formatListDate, getList, listShift, renameList, setListDate } from "../lib/lists";
 import { groupsStore, isAdminOf, sendPersonalListToGroup } from "../lib/groups";
-import { hymnByNumber, PUBLIC_URL } from "../lib/catalog";
+import { hymnByNumber, PUBLIC_URL, SHARED_API } from "../lib/catalog";
 import { transposeKey } from "../lib/chords";
 import { isSinger } from "../lib/settings";
 import { showToast } from "../lib/toast";
@@ -67,8 +67,7 @@ function base64Url(text) {
   return out;
 }
 
-// El mismo enlace que hace la web: al abrirlo se ve el listado completo y se puede guardar.
-export function listShareUrl(list) {
+function sharePayload(list) {
   const keys = Object.fromEntries(Object.entries(list.keys || {}).filter(([, v]) => v));
   const notes = Object.fromEntries(Object.entries(list.notes || {}).filter(([, v]) => v));
   const payload = {
@@ -79,20 +78,48 @@ export function listShareUrl(list) {
     ...(Object.keys(keys).length ? { k: keys } : {}),
     ...(Object.keys(notes).length ? { o: notes } : {})
   };
+  return payload;
+}
+
+// Enlace corto (como la web): el listado se guarda en el servidor y el enlace lleva solo su código.
+// Sin internet se usa el enlace largo, que lleva el listado dentro.
+export async function listShareUrl(list) {
+  const payload = sharePayload(list);
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const response = await fetch(`${SHARED_API}/lists`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    const data = await response.json();
+    if (response.ok && data.code) return `${PUBLIC_URL}#l=${data.code}`;
+  } catch {
+    // Se usa el enlace largo.
+  }
   return `${PUBLIC_URL}#list=${base64Url(JSON.stringify(payload))}`;
 }
 
-// Mensaje corto para WhatsApp: nombre, fecha y cuántas alabanzas, y el enlace.
-export function shareList(list) {
+// Mensaje para WhatsApp: nombre, fecha, las alabanzas en orden (con su tono para los músicos)
+// y el enlace corto que abre el listado completo.
+export async function shareList(list) {
   if (!list?.hymns?.length) {
     showToast("Agrega al menos una alabanza antes de compartir.");
     return;
   }
-  const count = list.hymns.length;
-  const details = [list.date ? formatListDate(list.date) : "", `${count} alabanza${count === 1 ? "" : "s"}`]
+  const items = list.hymns.map((n) => hymnByNumber(n)).filter(Boolean);
+  const details = [list.date ? formatListDate(list.date) : "", `${items.length} alabanza${items.length === 1 ? "" : "s"}`]
     .filter(Boolean)
     .join(" · ");
-  Share.share({ message: `🎶 *${list.name}*\n${details}\n${listShareUrl(list)}` }).catch(() => {});
+  const lines = items.map((hymn, index) => {
+    const key = isSinger() ? "" : ` (${transposeKey(hymn.originalKey, listShift(list, hymn.number), hymn.preferFlats)})`;
+    return `${index + 1}. ${hymn.title}${key}`;
+  });
+  const url = await listShareUrl(list);
+  Share.share({ message: [`🎶 *${list.name}*`, details, "", ...lines, "", url].join("\n") }).catch(() => {});
 }
 
 export function openSendToGroup(list) {
