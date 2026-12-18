@@ -1,0 +1,98 @@
+// Alabanzas: todas, con búsqueda por número, título o letra, y filtro por categoría.
+import { useMemo, useState } from "react";
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { router } from "expo-router";
+import { searchHymns, useCatalog } from "../../lib/catalog";
+import { transposeKey } from "../../lib/chords";
+import { useSettings } from "../../lib/settings";
+import { useTheme } from "../../lib/theme";
+import { HymnRow } from "../../components/HymnRow";
+import { openAddToList } from "../../components/AddToList";
+
+export default function CatalogScreen() {
+  const theme = useTheme();
+  const { hymns, categories } = useCatalog();
+  const transpose = useSettings((s) => s.transpose);
+  const singer = useSettings((s) => s.role === "cantante");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
+  const { results, snippets } = useMemo(() => {
+    const active = categories.find((c) => c.id === category);
+    const base = active ? hymns.filter((h) => active.numbers.has(h.number)) : hymns;
+    return searchHymns(base, query);
+  }, [hymns, categories, category, query]);
+
+  return (
+    <View style={styles.screen}>
+      <View style={styles.searchBox}>
+        <TextInput
+          style={styles.search}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Buscar por número, título o letra"
+          placeholderTextColor={theme.muted}
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          returnKeyType="search"
+        />
+      </View>
+      <View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
+          {[{ id: "", name: "Todas" }, ...categories].map((c) => (
+            <Pressable key={c.id || "all"} onPress={() => setCategory(c.id)} style={[styles.chip, category === c.id && styles.chipActive]}>
+              <Text style={[styles.chipText, category === c.id && styles.chipTextActive]}>{c.name}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+      <Text style={styles.count}>
+        {query.trim() || category ? `${results.length} de ${hymns.length}` : `${hymns.length} alabanzas`}
+      </Text>
+      <FlatList
+        data={results}
+        keyExtractor={(hymn) => String(hymn.number)}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={styles.list}
+        initialNumToRender={20}
+        ListEmptyComponent={<Text style={styles.empty}>No se encontró ninguna alabanza.</Text>}
+        renderItem={({ item }) => (
+          <HymnRow
+            hymn={item}
+            subtitle={snippets.get(item.number) ? `“${snippets.get(item.number)}”` : item.artist}
+            keyLabel={singer ? null : transposeKey(item.originalKey, Number(transpose[item.number]) || 0, item.preferFlats)}
+            onPress={() => router.push(`/alabanza/${item.number}`)}
+            onLongPress={() => openAddToList(item)}
+          />
+        )}
+      />
+    </View>
+  );
+}
+
+function makeStyles(t) {
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: t.background },
+    searchBox: { paddingHorizontal: 14, paddingTop: 12 },
+    search: {
+      backgroundColor: t.surface,
+      borderColor: t.border,
+      borderWidth: 1,
+      borderRadius: 14,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      fontSize: 16,
+      color: t.text
+    },
+    chips: { paddingHorizontal: 14, paddingTop: 10, gap: 8 },
+    chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
+    chipActive: { backgroundColor: t.primary, borderColor: t.primary },
+    chipText: { color: t.text, fontWeight: "600", fontSize: 14 },
+    chipTextActive: { color: t.onPrimary },
+    count: { color: t.muted, fontSize: 13, marginTop: 8, marginLeft: 18 },
+    list: { paddingHorizontal: 14, paddingBottom: 120 },
+    empty: { textAlign: "center", color: t.muted, marginTop: 40, fontSize: 15 }
+  });
+}

@@ -1,0 +1,63 @@
+import { View } from "react-native";
+import { router, Tabs, usePathname } from "expo-router";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { Ionicons } from "@expo/vector-icons";
+import { useTheme } from "../../lib/theme";
+
+function tabIcon(name) {
+  function TabIcon({ color, size }) {
+    return <Ionicons name={name} color={color} size={size} />;
+  }
+  return TabIcon;
+}
+const ICONS = {
+  index: tabIcon("musical-notes"),
+  listados: tabIcon("list"),
+  grupos: tabIcon("people"),
+  ajustes: tabIcon("settings-sharp")
+};
+
+// Desde Listados, Grupos o Ajustes: deslizar desde el borde izquierdo regresa a Alabanzas,
+// como el gesto de "atrás" del teléfono.
+function EdgeBack() {
+  const pan = usePanGesture({
+    runOnJS: true,
+    activeOffsetX: 12,
+    failOffsetY: [-25, 25],
+    onDeactivate: (event) => {
+      if (event.translationX > 60 || event.velocityX > 600) router.navigate("/");
+    }
+  });
+  return (
+    <GestureDetector gesture={pan}>
+      <View style={{ position: "absolute", left: 0, top: 0, bottom: 90, width: 28 }} />
+    </GestureDetector>
+  );
+}
+
+export default function TabsLayout() {
+  const pathname = usePathname();
+  const theme = useTheme();
+  return (
+    <View style={{ flex: 1 }}>
+    <Tabs
+      backBehavior="firstRoute"
+      screenOptions={{
+        headerStyle: { backgroundColor: theme.primary },
+        headerTintColor: theme.onPrimary,
+        headerTitleStyle: { fontWeight: "700" },
+        tabBarActiveTintColor: theme.dark ? theme.accent : theme.primary,
+        tabBarInactiveTintColor: theme.muted,
+        tabBarStyle: { backgroundColor: theme.surface, borderTopColor: theme.border },
+        sceneStyle: { backgroundColor: theme.background }
+      }}
+    >
+      <Tabs.Screen name="index" options={{ title: "Alabanzas", headerTitle: "Himnario IBSI", tabBarIcon: ICONS.index }} />
+      <Tabs.Screen name="listados" options={{ title: "Listados", tabBarIcon: ICONS.listados }} />
+      <Tabs.Screen name="grupos" options={{ title: "Grupos", tabBarIcon: ICONS.grupos }} />
+      <Tabs.Screen name="ajustes" options={{ title: "Ajustes", tabBarIcon: ICONS.ajustes }} />
+    </Tabs>
+    {pathname !== "/" ? <EdgeBack /> : null}
+    </View>
+  );
+}

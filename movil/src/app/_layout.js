@@ -1,0 +1,75 @@
+import { useEffect, useState } from "react";
+import { ActivityIndicator, AppState, View } from "react-native";
+import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { useTheme } from "../lib/theme";
+import { loadSettings } from "../lib/settings";
+import { loadLists } from "../lib/lists";
+import { connectAllGroups, loadGroups, reconnectGroupsIfNeeded } from "../lib/groups";
+import { refreshShared, startCatalog } from "../lib/catalog";
+import { SheetHost } from "../components/Sheet";
+import { ToastHost } from "../components/Toast";
+import { LiveBar } from "../components/LiveBar";
+import { RolePicker } from "../components/RolePicker";
+
+export default function RootLayout() {
+  const theme = useTheme();
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      await loadSettings();
+      await Promise.all([loadLists(), loadGroups()]);
+      setReady(true);
+      startCatalog();
+      connectAllGroups();
+    })();
+    // Al volver a la app: reconectar los grupos y bajar alabanzas nuevas.
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        reconnectGroupsIfNeeded();
+        refreshShared();
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: theme.background }}>
+        <ActivityIndicator color={theme.primaryText} />
+      </View>
+    );
+  }
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+    <SafeAreaProvider>
+      <StatusBar style="light" />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: theme.primary },
+          headerTintColor: theme.onPrimary,
+          headerTitleStyle: { fontWeight: "700" },
+          headerBackButtonDisplayMode: "minimal",
+          contentStyle: { backgroundColor: theme.background }
+        }}
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="alabanza/[number]" options={{ title: "" }} />
+        <Stack.Screen name="en-vivo" options={{ title: "En vivo" }} />
+        <Stack.Screen name="listado/[id]" options={{ title: "Listado" }} />
+        <Stack.Screen name="grupo/[code]/index" options={{ title: "Grupo" }} />
+        <Stack.Screen name="grupo/[code]/listado/[listId]" options={{ title: "Listado del grupo" }} />
+        <Stack.Screen name="elegir" options={{ title: "Agregar alabanzas", presentation: "modal" }} />
+      </Stack>
+      <LiveBar />
+      <SheetHost />
+      <ToastHost />
+      <RolePicker />
+    </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}

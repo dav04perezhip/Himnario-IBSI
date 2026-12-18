@@ -1,0 +1,136 @@
+// Listados personales (se guardan solo en este teléfono), con el tono y una nota por alabanza.
+import { createStore, readJson, useStore, writeJson } from "./store";
+import { getTranspose } from "./settings";
+
+const KEY = "ibsi-app-lists-v1";
+export const MAX_LISTS = 40;
+export const MAX_ITEMS = 40;
+
+export const listsStore = createStore([]);
+
+function persist() {
+  writeJson(KEY, listsStore.get());
+}
+
+export async function loadLists() {
+  const saved = await readJson(KEY, []);
+  listsStore.set(Array.isArray(saved) ? saved.filter((list) => list && list.id) : []);
+}
+
+export function useLists() {
+  return useStore(listsStore);
+}
+
+export function useList(id) {
+  return useStore(listsStore, (lists) => lists.find((list) => list.id === id) || null);
+}
+
+export function getList(id) {
+  return listsStore.get().find((list) => list.id === id) || null;
+}
+
+function change(id, fn) {
+  listsStore.set((lists) => lists.map((list) => (list.id === id ? { ...fn(list), updatedAt: Date.now() } : list)));
+  persist();
+}
+
+export function createList(name, hymns = []) {
+  const now = Date.now();
+  const list = {
+    id: `list-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    name: String(name || "").trim() || "Listado",
+    hymns: [...new Set(hymns)].slice(0, MAX_ITEMS),
+    keys: {},
+    notes: {},
+    date: "",
+    sentTo: {},
+    createdAt: now,
+    updatedAt: now
+  };
+  listsStore.set((lists) => [list, ...lists].slice(0, MAX_LISTS));
+  persist();
+  return list;
+}
+
+export function renameList(id, name) {
+  const clean = String(name || "").trim();
+  if (clean) change(id, (list) => ({ ...list, name: clean }));
+}
+
+export function setListDate(id, date) {
+  change(id, (list) => ({ ...list, date }));
+}
+
+export function deleteList(id) {
+  listsStore.set((lists) => lists.filter((list) => list.id !== id));
+  persist();
+}
+
+export function duplicateList(id) {
+  const source = getList(id);
+  if (!source) return null;
+  const copy = createList(`${source.name} (copia)`, source.hymns);
+  change(copy.id, (list) => ({ ...list, keys: { ...source.keys }, notes: { ...source.notes } }));
+  return copy;
+}
+
+// Devuelve false si ya estaba o el listado está lleno.
+export function addToList(id, number) {
+  const list = getList(id);
+  if (!list || list.hymns.includes(number) || list.hymns.length >= MAX_ITEMS) return false;
+  change(id, (l) => ({ ...l, hymns: [...l.hymns, number] }));
+  return true;
+}
+
+export function removeFromList(id, number) {
+  change(id, (list) => {
+    const keys = { ...list.keys };
+    const notes = { ...list.notes };
+    delete keys[number];
+    delete notes[number];
+    return { ...list, hymns: list.hymns.filter((n) => n !== number), keys, notes };
+  });
+}
+
+export function moveInList(id, index, delta) {
+  change(id, (list) => {
+    const hymns = [...list.hymns];
+    const target = index + delta;
+    if (target < 0 || target >= hymns.length) return list;
+    [hymns[index], hymns[target]] = [hymns[target], hymns[index]];
+    return { ...list, hymns };
+  });
+}
+
+export function setListKey(id, number, shift) {
+  change(id, (list) => ({ ...list, keys: { ...list.keys, [number]: Math.max(-11, Math.min(11, shift)) } }));
+}
+
+export function setListNote(id, number, text) {
+  change(id, (list) => {
+    const notes = { ...list.notes };
+    const clean = String(text || "").trim().slice(0, 200);
+    if (clean) notes[number] = clean;
+    else delete notes[number];
+    return { ...list, notes };
+  });
+}
+
+export function rememberSent(id, code, groupListId) {
+  change(id, (list) => ({ ...list, sentTo: { ...(list.sentTo || {}), [code]: groupListId } }));
+}
+
+// Tono de una alabanza en un listado: el elegido para ese servicio o, si no, el de siempre.
+export function listShift(list, number) {
+  const value = list?.keys?.[number];
+  return Number.isInteger(value) ? value : getTranspose(number);
+}
+
+export function formatListDate(date) {
+  if (!date) return "";
+  const [y, m, d] = date.split("-").map(Number);
+  const months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const days = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+  const when = new Date(y, m - 1, d);
+  return `${days[when.getDay()]} ${d} ${months[m - 1]}`;
+}
