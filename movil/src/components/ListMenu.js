@@ -103,8 +103,8 @@ export async function listShareUrl(list) {
   return `${PUBLIC_URL}#list=${base64Url(JSON.stringify(payload))}`;
 }
 
-// Mensaje para WhatsApp: nombre, fecha, las alabanzas en orden (con su tono para los músicos)
-// y el enlace corto que abre el listado completo.
+// Mensaje para WhatsApp: nombre, fecha, solo los nombres de las alabanzas en orden
+// y el enlace corto que abre el listado completo (ahí se ven los tonos).
 export async function shareList(list) {
   if (!list?.hymns?.length) {
     showToast("Agrega al menos una alabanza antes de compartir.");
@@ -114,10 +114,7 @@ export async function shareList(list) {
   const details = [list.date ? formatListDate(list.date) : "", `${items.length} alabanza${items.length === 1 ? "" : "s"}`]
     .filter(Boolean)
     .join(" · ");
-  const lines = items.map((hymn, index) => {
-    const key = isSinger() ? "" : ` (${transposeKey(hymn.originalKey, listShift(list, hymn.number), hymn.preferFlats)})`;
-    return `${index + 1}. ${hymn.title}${key}`;
-  });
+  const lines = items.map((hymn, index) => `${index + 1}. ${hymn.title}`);
   const url = await listShareUrl(list);
   Share.share({ message: [`🎶 *${list.name}*`, details, "", ...lines, "", url].join("\n") }).catch(() => {});
 }
