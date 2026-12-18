@@ -111,12 +111,11 @@ export async function shareList(list) {
     return;
   }
   const items = list.hymns.map((n) => hymnByNumber(n)).filter(Boolean);
-  const details = [list.date ? formatListDate(list.date) : "", `${items.length} alabanza${items.length === 1 ? "" : "s"}`]
-    .filter(Boolean)
-    .join(" · ");
   const lines = items.map((hymn, index) => `${index + 1}. ${hymn.title}`);
   const url = await listShareUrl(list);
-  Share.share({ message: [`🎶 *${list.name}*`, details, "", ...lines, "", url].join("\n") }).catch(() => {});
+  // Título (y fecha si tiene), una línea libre, las alabanzas numeradas y el enlace.
+  const header = [`🎶 *${list.name}*`, ...(list.date ? [formatListDate(list.date)] : [])];
+  Share.share({ message: [...header, "", ...lines, "", url].join("\n") }).catch(() => {});
 }
 
 export function openSendToGroup(list) {

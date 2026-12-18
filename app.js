@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.24";
+const APP_VERSION = "3.25";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -5410,9 +5410,9 @@ function buildSharedListUrl(list) {
 function buildWhatsAppShareText(list) {
   const items = list.hymns.map((number) => hymns.find((item) => item.number === number)).filter(Boolean);
   const when = formatListWhen(list);
-  const details = [when, `${items.length} alabanza${items.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
   const lines = items.map((hymn, index) => `${index + 1}. ${hymn.title}`);
-  return [`🎶 *${displayListName(list)}*`, details, "", ...lines].join("\n");
+  // Título (y fecha si tiene), una línea libre y las alabanzas numeradas.
+  return [`🎶 *${displayListName(list)}*`, ...(when ? [when] : []), "", ...lines].join("\n");
 }
 
 async function copyShareContent(content) {

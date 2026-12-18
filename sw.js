@@ -1,4 +1,4 @@
-const CACHE_NAME = "himnario-ibsi-v3.24.0";
+const CACHE_NAME = "himnario-ibsi-v3.25.0";
 
 const PRECACHE_URLS = [
   "./",
