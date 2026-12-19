@@ -121,9 +121,12 @@ export default function HymnScreen() {
                   <Text style={styles.headerText}>Dirigir</Text>
                 </Pressable>
               ) : null}
-              <Pressable hitSlop={8} onPress={() => openAddToList(hymn)} style={styles.headerButton} accessibilityLabel="Agregar a un listado">
-                <Text style={styles.headerPlus}>＋</Text>
-              </Pressable>
+              {!list ? (
+                // Si ya se abrió desde un listado, ya está en uno: no hace falta "Agregar a un listado".
+                <Pressable hitSlop={8} onPress={() => openAddToList(hymn)} style={styles.headerButton} accessibilityLabel="Agregar a un listado">
+                  <Text style={styles.headerPlus}>＋</Text>
+                </Pressable>
+              ) : null}
             </View>
           )
         }}

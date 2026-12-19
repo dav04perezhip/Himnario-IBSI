@@ -165,6 +165,23 @@ export function listShift(list, number) {
   return Number.isInteger(value) ? value : getTranspose(number);
 }
 
+const DAYS_LONG = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+// "2026-12-20" → "Domingo 20 de diciembre"
+export function formatLongDate(date) {
+  if (!date) return "";
+  const [y, m, d] = date.split("-").map(Number);
+  return `${DAYS_LONG[new Date(y, m - 1, d).getDay()]} ${d} de ${MONTHS_LONG[m - 1]}`;
+}
+
+// "19:30" → "7:30 PM"
+export function formatTime12(time) {
+  if (!/^\d{2}:\d{2}$/.test(time || "")) return "";
+  const [h, min] = time.split(":").map(Number);
+  return `${h % 12 || 12}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
 export function formatListDate(date) {
   if (!date) return "";
   const [y, m, d] = date.split("-").map(Number);

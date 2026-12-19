@@ -17,7 +17,7 @@ import {
   useGroup,
   useLive
 } from "../../../../lib/groups";
-import { formatListDate } from "../../../../lib/lists";
+import { formatListDate, formatLongDate, formatTime12 } from "../../../../lib/lists";
 import { useSettings } from "../../../../lib/settings";
 import { useTheme } from "../../../../lib/theme";
 import { HymnRow } from "../../../../components/HymnRow";
@@ -106,9 +106,16 @@ export default function GroupListScreen() {
       <Stack.Screen options={{ title: list.name, headerRight: manage ? () => <MenuButton onPress={listMenu} /> : undefined }} />
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content}>
         <Text style={[styles.meta, { color: t.muted }]}>
-          {[group.name, formatListDate(list.date), list.time, `${list.items.length} alabanza${list.items.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+          {[
+            group.name,
+            list.date && !list.name.includes(formatLongDate(list.date)) ? formatListDate(list.date) : "",
+            formatTime12(list.time),
+            `${list.items.length} alabanza${list.items.length === 1 ? "" : "s"}`
+          ].filter(Boolean).join(" · ")}
         </Text>
-        {list.singer ? <Text style={[styles.meta, { color: t.chord }]}>🎤 Lo envió {list.byName}</Text> : null}
+        {list.byName ? (
+          <Text style={[styles.meta, { color: list.singer ? t.chord : t.muted }]}>{list.singer ? "🎤 Lo envió" : "Creado por"} {list.byName}</Text>
+        ) : null}
         <View style={styles.actions}>
           <Button label="＋ Agregar" kind="soft" style={{ flex: 1 }} onPress={() => router.push(`/elegir?target=group&code=${code}&listId=${list.id}`)} />
           {list.items.length ? <Button label="▶ Abrir" style={{ flex: 1 }} onPress={() => open(list.items[0].n)} /> : null}

@@ -3,7 +3,6 @@ import { useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import {
-  createGroupList,
   deleteGroup,
   followLive,
   groupLink,
@@ -19,7 +18,7 @@ import {
   useGroupStatus,
   useLive
 } from "../../../lib/groups";
-import { formatListDate, listsStore } from "../../../lib/lists";
+import { formatListDate, formatLongDate, formatTime12, listsStore } from "../../../lib/lists";
 import { useSettings } from "../../../lib/settings";
 import { useTheme } from "../../../lib/theme";
 import { Button, Card, Empty, MenuButton } from "../../../components/ui";
@@ -99,17 +98,7 @@ export default function GroupScreen() {
       ]
     });
 
-  const newList = () =>
-    showSheet({
-      title: "Nuevo listado del grupo",
-      inputs: [{ key: "name", label: "Nombre", placeholder: "Ej.: Domingo en la mañana", maxLength: 80 }],
-      confirmLabel: "Crear listado",
-      onConfirm: async ({ name }) => {
-        const id = await createGroupList(code, { name: name.trim() || "Alabanzas" });
-        if (!id) throw new Error("No se pudo crear. Revisa tu internet.");
-        router.push(`/grupo/${code}/listado/${id}`);
-      }
-    });
+  const newList = () => router.push(`/grupo/${code}/nuevo`);
 
   const sendMine = () => {
     const mine = listsStore.get().filter((list) => list.hymns.length);
@@ -201,9 +190,18 @@ export default function GroupScreen() {
               <Card key={list.id} onPress={() => router.push(`/grupo/${code}/listado/${list.id}`)}>
                 <Text style={[styles.listName, { color: t.text }]}>{list.name}</Text>
                 <Text style={{ color: t.muted, fontSize: 13, marginTop: 4 }}>
-                  {[formatListDate(list.date), list.time, `${list.items.length} alabanza${list.items.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}
+                  {[
+                    // La fecha solo si el nombre no la dice ya ("Alabanzas Domingo 20 de diciembre").
+                    list.date && !list.name.includes(formatLongDate(list.date)) ? formatListDate(list.date) : "",
+                    formatTime12(list.time),
+                    `${list.items.length} alabanza${list.items.length === 1 ? "" : "s"}`
+                  ].filter(Boolean).join(" · ")}
                 </Text>
-                {list.singer && !singer ? <Text style={[styles.tag, { color: t.chord }]}>🎤 De {list.byName}</Text> : null}
+                {list.byName ? (
+                  <Text style={[styles.tag, { color: list.singer ? t.chord : t.muted }]}>
+                    {list.singer ? "🎤 Lo envió" : "Creado por"} {list.byName}
+                  </Text>
+                ) : null}
               </Card>
             ))}
           </>
