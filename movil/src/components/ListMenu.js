@@ -96,7 +96,7 @@ export async function listShareUrl(list) {
     });
     clearTimeout(timer);
     const data = await response.json();
-    if (response.ok && data.code) return `${PUBLIC_URL}#l=${data.code}`;
+    if (response.ok && data.code) return `${PUBLIC_URL}l/${data.code}`;
   } catch {
     // Se usa el enlace largo.
   }

@@ -42,6 +42,9 @@ export default {
     try {
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, "") || "/";
+      // Límite de intentos por conexión: evita que alguien adivine la clave o llene el servidor de basura.
+      const limited = await overLimit(request, env, path);
+      if (limited) return json({ error: "Demasiados intentos. Espera un minuto y vuelve a intentar." }, 429, cors);
       const songMatch = /^\/songs\/([A-Za-z0-9-]{8,64})$/.exec(path);
       const fixMatch = /^\/fixes\/(\d{1,4})$/.exec(path);
       const categoryMatch = /^\/categories\/([a-z0-9-]{2,40})$/.exec(path);
@@ -112,6 +115,20 @@ export default {
     }
   }
 };
+
+async function overLimit(request, env, path) {
+  const ip = request.headers.get("CF-Connecting-IP") || "local";
+  try {
+    // Clave de administrador: pocos intentos por minuto.
+    const touchesPin = path === "/auth" || (request.method !== "GET" && /^\/(songs|fixes|categories)/.test(path));
+    if (touchesPin && env.PIN_LIMIT) return !(await env.PIN_LIMIT.limit({ key: ip })).success;
+    // Crear grupos, sesiones en vivo y enlaces de listados.
+    if (request.method === "POST" && env.CREATE_LIMIT) return !(await env.CREATE_LIMIT.limit({ key: ip })).success;
+  } catch {
+    // Si el límite no está disponible, no se bloquea a nadie.
+  }
+  return false;
+}
 
 function corsHeaders(request, env) {
   const origin = request.headers.get("Origin") || "";
@@ -529,7 +546,9 @@ const GROUP_LIST_DAYS = 30;
 const MAX_GROUP_MEMBERS = 60;
 const MAX_GROUP_LISTS = 60;
 const MAX_LIST_ITEMS = 40;
-const MAX_EXTRA_ADMINS = 3; // además del creador
+// Si el administrador principal no abre el grupo en este tiempo (por ejemplo, borró la app),
+// el grupo pasa a otra persona: a un administrador al azar o, si no hay, a cualquiera al azar.
+const OWNER_AWAY_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 async function sha256Hex(text) {
@@ -670,7 +689,10 @@ export class GroupRoom extends DurableObject {
     return {
       type: "snapshot",
       group: { code: meta.code, name: meta.name },
-      me: { id: memberId, role: members[memberId].role, name: members[memberId].name, owner: memberId === meta.adminId },
+      me: {
+        id: memberId, role: members[memberId].role, name: members[memberId].name, owner: memberId === meta.adminId,
+        ownerNotice: memberId === meta.adminId && meta.ownerNotice === memberId
+      },
       members: this.memberList(),
       lists: Object.values(lists).filter((list) => this.canSee(att, list)),
       live: this.liveForClient()
@@ -743,12 +765,10 @@ export class GroupRoom extends DurableObject {
         await this.save("members");
       }
       // Cada vez que entra dice si está como músico o como cantante (lo puede cambiar cada día).
-      const kind = msg.mode === "cantante" ? "cantante" : "musico";
-      if (member.kind !== kind) {
-        member.kind = kind;
-        await this.save("members");
-      }
-      const attachment = { id, director: false, singer: kind === "cantante" };
+      member.kind = msg.mode === "cantante" ? "cantante" : "musico";
+      member.seen = Date.now(); // para saber si el administrador principal sigue usando la app
+      await this.save("members");
+      const attachment = { id, director: false, singer: member.kind === "cantante" };
       ws.serializeAttachment(attachment);
       this.send(ws, this.snapshot(id, attachment));
       this.broadcast({ type: "members", members: this.memberList() }, ws);
@@ -762,7 +782,7 @@ export class GroupRoom extends DurableObject {
       return;
     }
     const isAdmin = me.role === "admin";
-    const isOwner = att.id === data.meta.adminId; // quien creó el grupo
+    const isOwner = att.id === data.meta.adminId; // el administrador principal (al inicio, quien creó el grupo)
     const deny = () => this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador del grupo puede hacer eso." });
     const found = msg.id ? data.lists[msg.id] : null;
     // Un cantante solo puede tocar sus propios listados.
@@ -899,19 +919,12 @@ export class GroupRoom extends DurableObject {
         if (!att.director) return;
         return this.endLive(); // también se avisa al que dirigía (antes se quedaba "en vivo")
       case "member:role": {
-        // Solo el creador pone o quita administradores (máximo 3 además de él).
-        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede cambiar los administradores." });
+        // Solo el administrador principal pone o quita administradores (pueden serlo todos).
+        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador principal puede cambiar los administradores." });
         const targetId = String(msg.memberId || "");
         const target = data.members[targetId];
         if (!target || targetId === data.meta.adminId) return;
         const role = msg.role === "admin" ? "admin" : "member";
-        if (role === "admin" && target.role !== "admin") {
-          const extra = Object.entries(data.members).filter(([id, m]) => m.role === "admin" && id !== data.meta.adminId).length;
-          if (extra >= MAX_EXTRA_ADMINS) {
-            this.send(ws, { type: "error", code: "limit", message: "Ya hay 3 administradores además de ti." });
-            return;
-          }
-        }
         target.role = role;
         await this.save("members");
         if (role === "member" && data.live?.directorId === targetId) await this.endLive();
@@ -919,13 +932,10 @@ export class GroupRoom extends DurableObject {
         return;
       }
       case "member:remove": {
-        if (!isAdmin) return deny();
+        // Solo el administrador principal quita personas del grupo.
+        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador principal puede quitar a alguien del grupo." });
         const targetId = String(msg.memberId || "");
         if (!data.members[targetId] || targetId === att.id || targetId === data.meta.adminId) return;
-        if (data.members[targetId].role === "admin" && !isOwner) {
-          this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede quitar a un administrador." });
-          return;
-        }
         delete data.members[targetId];
         await this.save("members");
         for (const socket of this.sockets()) {
@@ -956,8 +966,12 @@ export class GroupRoom extends DurableObject {
       }
       case "group:leave": {
         if (isOwner) {
-          this.send(ws, { type: "error", code: "forbidden", message: "Quien creó el grupo no puede salir; puede eliminarlo." });
-          return;
+          if (Object.keys(data.members).length < 2) {
+            this.send(ws, { type: "error", code: "forbidden", message: "Eres la única persona del grupo: mejor elimínalo." });
+            return;
+          }
+          // El grupo no se borra: pasa a otra persona.
+          await this.transferOwnership(att.id);
         }
         delete data.members[att.id];
         await this.save("members");
@@ -966,8 +980,15 @@ export class GroupRoom extends DurableObject {
         this.broadcast({ type: "members", members: this.memberList(ws) }, ws);
         return;
       }
+      case "owner:seen":
+        // El nuevo administrador principal ya vio el aviso.
+        if (isOwner && data.meta.ownerNotice) {
+          delete data.meta.ownerNotice;
+          await this.save("meta");
+        }
+        return;
       case "group:delete":
-        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el grupo puede eliminarlo." });
+        if (!isOwner) return this.send(ws, { type: "error", code: "forbidden", message: "Solo el administrador principal puede eliminar el grupo." });
         this.broadcast({ type: "group-deleted" });
         for (const socket of this.ctx.getWebSockets()) {
           try { socket.close(4004, "Grupo eliminado"); } catch { /* ya cerrada */ }
@@ -978,6 +999,31 @@ export class GroupRoom extends DurableObject {
         return;
       default:
     }
+  }
+
+  // Pasa el grupo a otra persona: a un administrador al azar; si no hay, a cualquiera al azar.
+  // Se prefiere a quien ha abierto el grupo hace poco. Esa persona verá un aviso al entrar.
+  async transferOwnership(oldId) {
+    const data = this.data;
+    const now = Date.now();
+    const others = Object.entries(data.members).filter(([id]) => id !== oldId);
+    if (!others.length) return null;
+    const active = ([, m]) => (m.seen || m.joined || 0) > now - OWNER_AWAY_DAYS * DAY_MS;
+    const admins = others.filter(([, m]) => m.role === "admin");
+    const pool = [admins.filter(active), others.filter(active), admins, others].find((group) => group.length);
+    const [newId, newOwner] = pool[Math.floor(Math.random() * pool.length)];
+    newOwner.role = "admin";
+    if (data.members[oldId]) data.members[oldId].role = "member";
+    data.meta.adminId = newId;
+    data.meta.ownerNotice = newId;
+    await this.save("meta", "members");
+    // Si está conectado ahora mismo, recibe todo de nuevo (con el aviso) y los demás ven el cambio.
+    for (const socket of this.sockets()) {
+      const att = socket.deserializeAttachment();
+      if (att.id === newId) this.send(socket, this.snapshot(newId, att));
+    }
+    this.broadcast({ type: "members", members: this.memberList() });
+    return newId;
   }
 
   async endLive(exceptSocket) {
@@ -1012,6 +1058,14 @@ export class GroupRoom extends DurableObject {
   async alarm() {
     const data = await this.load();
     if (!data.meta) return;
+    // Si el administrador principal ya no abre el grupo (por ejemplo, borró la app), pasa a otra persona.
+    const owner = data.members[data.meta.adminId];
+    if (owner && !owner.seen) {
+      owner.seen = Date.now(); // grupos de antes: se empieza a contar desde hoy
+      await this.save("members");
+    } else if (owner && owner.seen < Date.now() - OWNER_AWAY_DAYS * DAY_MS) {
+      await this.transferOwnership(data.meta.adminId);
+    }
     // Los listados se guardan un mes después de su fecha (o de su último cambio si no tienen fecha).
     const now = Date.now();
     const cutoff = new Date(now - GROUP_LIST_DAYS * DAY_MS).toISOString().slice(0, 10);

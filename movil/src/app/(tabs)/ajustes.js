@@ -1,7 +1,7 @@
 // Ajustes: modo del día, pantalla, señales, nombre y actualizar las alabanzas.
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import Constants from "expo-constants";
-import { refreshShared, useCatalog } from "../../lib/catalog";
+import { PUBLIC_URL, refreshShared, useCatalog } from "../../lib/catalog";
 import { setFontScale, updateSettings, useSettings } from "../../lib/settings";
 import { showToast } from "../../lib/toast";
 import { applyThemeChoice, useTheme } from "../../lib/theme";
@@ -165,13 +165,27 @@ export default function SettingsScreen() {
         <Text style={[styles.rowTitle, { color: t.text }]}>{hymns.length} alabanzas en el teléfono</Text>
         <Text style={[styles.rowText, { color: t.muted }]}>
           Las del himnario funcionan sin internet. Las que publican los administradores se bajan solas al abrir la app.
-          Publicar o corregir alabanzas se sigue haciendo desde la página web.
         </Text>
         <Button
           label="Buscar alabanzas nuevas"
           kind="soft"
           style={{ marginTop: 12 }}
           onPress={async () => showToast((await refreshShared()) ? "Alabanzas al día." : "No se pudo conectar. Revisa tu internet.")}
+        />
+      </Card>
+
+      <SectionTitle>Tus datos</SectionTitle>
+      <Card>
+        <Text style={[styles.rowTitle, { color: t.text }]}>Se guardan en este teléfono</Text>
+        <Text style={[styles.rowText, { color: t.muted }]}>
+          Tus listados y ajustes viven solo en este teléfono: no pedimos correo ni registro. Si borras la app, se pierden.
+          Los listados de tus grupos sí quedan guardados en el grupo.
+        </Text>
+        <Button
+          label="Política de privacidad"
+          kind="soft"
+          style={{ marginTop: 12 }}
+          onPress={() => Linking.openURL(`${PUBLIC_URL}privacidad.html`).catch(() => {})}
         />
       </Card>
 

@@ -72,6 +72,16 @@ export default function GroupScreen() {
           label: "Cambiar mi nombre en el grupo",
           onPress: () => later(() => showSheet({ title: "Tu nombre", inputs: [{ key: "name", value: group.me?.name || "", maxLength: 40, autoCapitalize: "words" }], onConfirm: ({ name }) => renameMeInGroup(code, name.trim()) }))
         },
+        owner && group.members.length > 1 ? {
+          label: "Salir del grupo",
+          destructive: true,
+          onPress: () => later(() => confirmSheet({
+            title: `¿Salir de “${group.name}”?`,
+            message: "El grupo no se borra: pasará a otro administrador (o a alguien al azar si no hay).",
+            confirmLabel: "Sí, salir",
+            onConfirm: () => leaveGroup(code)
+          }))
+        } : null,
         owner ? {
           label: "Eliminar el grupo",
           destructive: true,
@@ -121,7 +131,8 @@ export default function GroupScreen() {
         ? { label: "Quitar como administrador", onPress: () => setMemberRole(code, member.id, "member") }
         : { label: "Hacer administrador", onPress: () => setMemberRole(code, member.id, "admin") });
     }
-    if (admin && (owner || member.role !== "admin")) {
+    // Solo el administrador principal quita personas.
+    if (owner) {
       options.push({
         label: "Quitar del grupo",
         destructive: true,
@@ -206,12 +217,12 @@ export default function GroupScreen() {
                     {member.name}{member.id === group.me?.id ? " (tú)" : ""}
                   </Text>
                   <Text style={{ color: t.muted, fontSize: 13 }}>
-                    {[member.owner ? "Creador" : member.role === "admin" ? "Admin" : "", member.kind === "cantante" ? "🎤 Cantante" : ""].filter(Boolean).join(" · ")}
+                    {[member.owner ? "Admin principal" : member.role === "admin" ? "Admin" : "", member.kind === "cantante" ? "🎤 Cantante" : ""].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
               </Card>
             ))}
-            {owner ? <Text style={[styles.hint, { color: t.muted }]}>Toca a alguien para hacerlo administrador (hasta 3) o quitarlo.</Text> : null}
+            {owner ? <Text style={[styles.hint, { color: t.muted }]}>Toca a alguien para hacerlo administrador o quitarlo del grupo. Pueden ser administradores todos los que quieras; solo tú puedes quitar personas, nombrar administradores y eliminar el grupo.</Text> : null}
           </>
         )}
       </ScrollView>

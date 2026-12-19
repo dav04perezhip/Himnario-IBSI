@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.25";
+const APP_VERSION = "3.26";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -923,7 +923,6 @@ function isOwnerOf(group) {
   return Boolean(group?.me?.owner);
 }
 
-const MAX_EXTRA_ADMINS = 3;
 
 function groupListById(code, listId) {
   return getGroup(code)?.lists.find((list) => list.id === listId) || null;
@@ -1086,6 +1085,27 @@ function removeGroupLocally(code, message) {
   if (message) showToast(message);
 }
 
+// Aviso cuando el grupo pasa a esta persona (el administrador principal anterior salió o dejó de usar la app).
+function showNewOwnerNotice(group) {
+  openSheet("Ahora eres el administrador principal", (body) => {
+    const text = document.createElement("p");
+    text.className = "sheet-message";
+    text.textContent = `El grupo “${group.name}” pasó a ti porque el administrador principal anterior salió o dejó de usar la app. Ahora puedes:`;
+    const list = document.createElement("ul");
+    list.className = "sheet-message";
+    ["Hacer administradores a otros o quitarles ese permiso", "Quitar personas del grupo", "Crear listados y dirigir", "Eliminar el grupo"].forEach((item) => {
+      const li = document.createElement("li");
+      li.textContent = item;
+      list.appendChild(li);
+    });
+    body.append(text, list, sheetButtons(["Entendido", "primary", () => {
+      groupSend(group.code, { type: "owner:seen" });
+      if (group.me) group.me.ownerNotice = false;
+      closeSheet();
+    }]));
+  });
+}
+
 function handleGroupMessage(conn, message) {
   const code = conn.code;
   const group = getGroup(code);
@@ -1110,13 +1130,14 @@ function handleGroupMessage(conn, message) {
       renderGroups();
       refreshGroupViewer();
       syncGroupLive(code);
+      if (message.me?.ownerNotice) showNewOwnerNotice(updated);
       return;
     }
     case "members": {
       if (!group) return;
       group.members = message.members;
       const mine = message.members.find((member) => member.id === group.me?.id);
-      if (mine && group.me && mine.role !== group.me.role) {
+      if (mine && group.me && (mine.role !== group.me.role || mine.owner !== Boolean(group.me.owner))) {
         showToast(mine.role === "admin"
           ? `Ahora eres administrador de “${group.name}”.`
           : `Ya no eres administrador de “${group.name}”.`);
@@ -1616,14 +1637,14 @@ function groupMembersHtml(group) {
         <span class="member-avatar">${escapeHtml(initials(member.name))}</span>
         <span class="member-copy">
           <strong>${escapeHtml(member.name)}${me ? " (tú)" : ""}</strong>
-          <small>${member.owner ? "Creador del grupo" : member.role === "admin" ? "Administrador" : "Músico"}</small>
+          <small>${member.owner ? "Administrador principal" : member.role === "admin" ? "Administrador" : "Músico"}</small>
         </span>
         <span class="online-dot${member.online ? " on" : ""}" title="${member.online ? "En línea" : "Desconectado"}"></span>
-        ${!me && !member.owner && (isOwnerOf(group) || (admin && member.role !== "admin")) ? `<button type="button" class="kebab" data-action="group-member-menu" data-id="${escapeHtml(member.id)}" aria-label="Opciones de ${escapeHtml(member.name)}">${ICON_KEBAB}</button>` : ""}
+        ${!me && !member.owner && isOwnerOf(group) ? `<button type="button" class="kebab" data-action="group-member-menu" data-id="${escapeHtml(member.id)}" aria-label="Opciones de ${escapeHtml(member.name)}">${ICON_KEBAB}</button>` : ""}
       </div>`;
   }).join("");
   return `
-    ${isOwnerOf(group) ? `<p class="group-hint">Puedes nombrar hasta ${MAX_EXTRA_ADMINS} administradores más: también podrán crear listados, quitar alabanzas y dirigir. Toca ⋮ junto a un músico.</p>` : ""}
+    ${isOwnerOf(group) ? `<p class="group-hint">Puedes hacer administradores a los que quieras: podrán crear listados, quitar alabanzas y dirigir. Solo tú puedes quitar personas, nombrar administradores y eliminar el grupo. Toca ⋮ junto a un músico.</p>` : ""}
     <div class="members-list">${rows}</div>
     <button type="button" class="share-button group-invite-button" data-action="group-invite">Invitar músicos</button>`;
 }
@@ -2014,6 +2035,14 @@ function openGroupMenu(group) {
           groupSend(group.code, { type: "group:delete" });
         }, { danger: true })
       );
+      if ((group.members || []).length > 1) {
+        body.appendChild(sheetAction("Salir del grupo", () => {
+          closeSheet();
+          if (confirm(`¿Salir de “${group.name}”? El grupo no se borra: pasará a otro administrador (o a alguien al azar si no hay).`)) {
+            groupSend(group.code, { type: "group:leave" });
+          }
+        }, { danger: true }));
+      }
     } else {
       body.appendChild(sheetAction("Salir del grupo", () => {
         closeSheet();
@@ -2028,7 +2057,6 @@ function openMemberMenu(group, memberId) {
   if (!member) return;
   openSheet(member.name, (body) => {
     if (isOwnerOf(group)) {
-      const extraAdmins = group.members.filter((entry) => entry.role === "admin" && !entry.owner).length;
       if (member.role === "admin") {
         body.appendChild(sheetAction("Quitar como administrador", () => {
           closeSheet();
@@ -2038,18 +2066,13 @@ function openMemberMenu(group, memberId) {
         body.appendChild(sheetAction("Hacer administrador", () => {
           closeSheet();
           groupSend(group.code, { type: "member:role", memberId, role: "admin" });
-        }, {
-          disabled: extraAdmins >= MAX_EXTRA_ADMINS,
-          hint: extraAdmins >= MAX_EXTRA_ADMINS
-            ? `Ya hay ${MAX_EXTRA_ADMINS} administradores además de ti`
-            : "Podrá crear listados, quitar alabanzas y dirigir"
-        }));
+        }, { hint: "Podrá crear listados, quitar alabanzas y dirigir" }));
       }
+      body.appendChild(sheetAction("Quitar del grupo", () => {
+        closeSheet();
+        if (confirm(`¿Quitar a ${member.name} del grupo?`)) groupSend(group.code, { type: "member:remove", memberId });
+      }, { danger: true }));
     }
-    body.appendChild(sheetAction("Quitar del grupo", () => {
-      closeSheet();
-      if (confirm(`¿Quitar a ${member.name} del grupo?`)) groupSend(group.code, { type: "member:remove", memberId });
-    }, { danger: true }));
   });
 }
 
@@ -2067,7 +2090,7 @@ function openRenameSheet(title, value, maxLength, onSave) {
 }
 
 function groupLink(code) {
-  return `${PUBLIC_URL}#grupo=${code}`;
+  return `${PUBLIC_URL}g/${code}`;
 }
 
 function openGroupInvite(code) {
@@ -5379,7 +5402,7 @@ async function buildShortListUrl(list, fresh = false) {
     });
     clearTimeout(timer);
     const data = await response.json();
-    if (response.ok && data.code) return `${window.location.origin}${window.location.pathname}#l=${data.code}`;
+    if (response.ok && data.code) return `${window.location.origin}${window.location.pathname}l/${data.code}`;
   } catch {
     // Se usa el enlace largo.
   }

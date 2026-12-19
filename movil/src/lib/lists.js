@@ -52,6 +52,16 @@ export function createList(name, hymns = []) {
   return list;
 }
 
+// Guarda en este teléfono un listado que llegó por enlace (/l/CODIGO): nombre, fecha, tonos y notas.
+export function importSharedList(shared) {
+  const list = createList(shared.n, (shared.h || []).filter((n) => Number.isInteger(n)));
+  const keys = Object.fromEntries(Object.entries(shared.k || {}).map(([n, v]) => [n, Math.max(-11, Math.min(11, Number(v) || 0))]).filter(([, v]) => v));
+  const notes = Object.fromEntries(Object.entries(shared.o || {}).map(([n, v]) => [n, String(v).slice(0, 200)]).filter(([, v]) => v));
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(shared.d || "") ? shared.d : "";
+  change(list.id, (current) => ({ ...current, keys, notes, date }));
+  return list.id;
+}
+
 export function renameList(id, name) {
   const clean = String(name || "").trim();
   if (clean) change(id, (list) => ({ ...list, name: clean }));

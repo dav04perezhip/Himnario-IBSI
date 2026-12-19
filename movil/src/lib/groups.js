@@ -2,11 +2,12 @@
 // que la versión web, así que iPhone, Android y la web están en los mismos grupos.
 //
 // No hay cuentas: cada teléfono tiene una clave secreta propia (Ajustes) y el servidor lo reconoce por ella.
-import { SHARED_API } from "./catalog";
+import { PUBLIC_URL, SHARED_API } from "./catalog";
 import { createStore, readJson, useStore, writeJson } from "./store";
 import { isSinger, settingsStore, updateSettings } from "./settings";
 import { showToast } from "./toast";
 import { getList, rememberSent } from "./lists";
+import { showSheet } from "../components/Sheet";
 
 const KEY = "ibsi-app-groups-v1";
 const WS_BASE = SHARED_API.replace(/^http/, "ws");
@@ -213,6 +214,18 @@ function removeGroupLocally(code, message) {
   if (message) showToast(message);
 }
 
+// Aviso cuando el grupo pasa a esta persona (el administrador principal anterior salió o dejó de usar la app).
+function showNewOwnerNotice(code, name) {
+  showSheet({
+    title: "Ahora eres el administrador principal",
+    message:
+      `El grupo “${name}” pasó a ti porque el administrador principal anterior salió o dejó de usar la app. Ahora puedes:\n\n` +
+      "• Hacer administradores a otros o quitarles ese permiso\n• Quitar personas del grupo\n• Crear listados y dirigir\n• Eliminar el grupo",
+    options: [{ label: "Entendido", onPress: () => groupSend(code, { type: "owner:seen" }) }],
+    onCancel: () => groupSend(code, { type: "owner:seen" })
+  });
+}
+
 function handleMessage(conn, message) {
   const code = conn.code;
   const group = getGroup(code);
@@ -231,13 +244,14 @@ function handleMessage(conn, message) {
       conn.joinName = "";
       persist();
       syncGroupLive(code);
+      if (message.me?.ownerNotice) showNewOwnerNotice(code, message.group.name);
       return;
     }
     case "members": {
       if (!group) return;
       const mine = message.members.find((member) => member.id === group.me?.id);
       let me = group.me;
-      if (mine && me && mine.role !== me.role) {
+      if (mine && me && (mine.role !== me.role || mine.owner !== Boolean(me.owner))) {
         showToast(mine.role === "admin" ? `Ahora eres administrador de “${group.name}”.` : `Ya no eres administrador de “${group.name}”.`);
         me = { ...me, role: mine.role, owner: mine.owner };
       }
@@ -359,7 +373,7 @@ export const setMemberRole = (code, memberId, role) => groupSend(code, { type: "
 export const removeMember = (code, memberId) => groupSend(code, { type: "member:remove", memberId });
 
 export function groupLink(code) {
-  return `https://himnario-ibsi.hiptank-news.workers.dev/#grupo=${code}`;
+  return `${PUBLIC_URL}g/${code}`;
 }
 
 // ---------- Listados del grupo ----------

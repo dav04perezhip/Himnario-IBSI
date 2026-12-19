@@ -4005,3 +4005,8 @@ body.singer-mode .chord-sheet .cs-line {
   --tile-amber: #f2b863;
   --live: #ff7a7a;
 }
+
+/* Aviso de nuevo administrador principal (v3.26) */
+.sheet-message { margin: 0 0 10px; color: var(--text); line-height: 1.45; font-size: 0.95rem; }
+ul.sheet-message { padding-left: 1.2em; }
+ul.sheet-message li { margin: 3px 0; }

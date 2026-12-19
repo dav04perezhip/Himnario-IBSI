@@ -1,6 +1,7 @@
 // Grupos: los grupos donde estoy, unirme con un código o crear uno.
+import { useEffect } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useGroups, groupsStore } from "../../lib/groups";
 import { useSettings } from "../../lib/settings";
 import { useStore } from "../../lib/store";
@@ -13,6 +14,17 @@ export default function GroupsScreen() {
   const groups = useGroups();
   const status = useStore(groupsStore, (s) => s.status);
   const singer = useSettings((s) => s.role === "cantante");
+  const { unirme } = useLocalSearchParams();
+
+  // Llegó un enlace de invitación (/g/CODIGO): se abre "Unirme" con el código ya puesto.
+  useEffect(() => {
+    if (!unirme) return;
+    const timer = setTimeout(() => {
+      openJoinSheet(String(unirme));
+      router.setParams({ unirme: undefined });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [unirme]);
 
   return (
     <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content}>
@@ -39,7 +51,7 @@ export default function GroupsScreen() {
                 <Text style={[styles.name, { color: t.text }]}>{group.name}</Text>
                 <Text style={[styles.meta, { color: t.muted }]}>
                   {[
-                    group.me ? (group.me.owner ? "Creador" : group.me.role === "admin" ? "Administrador" : "Miembro") : "Entrando…",
+                    group.me ? (group.me.owner ? "Admin principal" : group.me.role === "admin" ? "Administrador" : "Miembro") : "Entrando…",
                     `${group.lists.length} listado${group.lists.length === 1 ? "" : "s"}`,
                     online ? `${others} conectado${others === 1 ? "" : "s"}` : "sin conexión"
                   ].join(" · ")}

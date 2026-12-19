@@ -67,6 +67,8 @@ export default function RootLayout() {
         <Stack.Screen name="grupo/[code]/listado/[listId]" options={{ title: "Listado del grupo" }} />
         <Stack.Screen name="elegir" options={{ title: "Agregar alabanzas", presentation: "modal" }} />
         <Stack.Screen name="editar" options={{ title: "Agregar alabanza" }} />
+        <Stack.Screen name="l/[code]" options={{ title: "Listado compartido" }} />
+        <Stack.Screen name="g/[code]" options={{ headerShown: false }} />
       </Stack>
       <LiveBar />
       <SheetHost />

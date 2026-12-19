@@ -2,6 +2,14 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <script>
+    // Enlaces cortos /l/CODIGO (listado) y /g/CODIGO (grupo): se pasan a #l= y #grupo= antes de cargar nada.
+    // Con la app instalada, estos mismos enlaces abren la app.
+    (function () {
+      var m = location.pathname.match(/^(.*\/)(l|g)\/([A-Za-z0-9]{6,8})\/?$/);
+      if (m) history.replaceState(null, "", m[1] + (m[2] === "l" ? "#l=" : "#grupo=") + m[3].toUpperCase());
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#123f46">
   <meta name="description" content="Himnario IBSI con acordes, transposición, listados personales y enlaces compartibles.">
@@ -21,10 +29,10 @@
   <meta name="twitter:title" content="Himnario IBSI">
   <meta name="twitter:description" content="Abre y guarda un listado compartido de alabanzas.">
 
-  <link rel="manifest" href="manifest.webmanifest?v=3.22">
+  <link rel="manifest" href="manifest.webmanifest?v=3.26">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="icon" href="assets/icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=3.22">
+  <link rel="stylesheet" href="styles.css?v=3.26">
   <script>
     // Tema elegido en Ajustes (se aplica antes de pintar para que no parpadee).
     try {
@@ -467,8 +475,8 @@ Majestad, adora a su majestad"></textarea>
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="chordpro.js?v=3.22" defer></script>
-  <script src="tips.js?v=3.22" defer></script>
-  <script src="app.js?v=3.22" defer></script>
+  <script src="chordpro.js?v=3.26" defer></script>
+  <script src="tips.js?v=3.26" defer></script>
+  <script src="app.js?v=3.26" defer></script>
 </body>
 </html>
