@@ -189,6 +189,7 @@ export default function GroupScreen() {
             {lists.map((list) => (
               <Card key={list.id} onPress={() => router.push(`/grupo/${code}/listado/${list.id}`)}>
                 <Text style={[styles.listName, { color: t.text }]}>{list.name}</Text>
+                {list.note ? <Text style={[styles.note, { color: t.dark ? t.accent : "#8a6a1f" }]}>✦ {list.note}</Text> : null}
                 <Text style={{ color: t.muted, fontSize: 13, marginTop: 4 }}>
                   {[
                     // La fecha solo si el nombre no la dice ya ("Alabanzas Domingo 20 de diciembre").
@@ -238,6 +239,7 @@ const styles = StyleSheet.create({
   tab: { flex: 1, alignItems: "center", paddingVertical: 9, borderRadius: 9 },
   listName: { fontSize: 17, fontWeight: "800" },
   tag: { marginTop: 6, fontWeight: "700", fontSize: 13 },
+  note: { marginTop: 3, fontWeight: "800", fontSize: 14 },
   memberRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   memberName: { flex: 1, fontSize: 16, fontWeight: "700" }
 });

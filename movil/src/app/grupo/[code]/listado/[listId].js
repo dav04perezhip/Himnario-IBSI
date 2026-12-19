@@ -58,6 +58,10 @@ export default function GroupListScreen() {
           label: "Cambiar nombre",
           onPress: () => later(() => showSheet({ title: "Nombre del listado", inputs: [{ key: "name", value: list.name, maxLength: 80 }], onConfirm: ({ name }) => updateGroupList(code, list.id, { name }) }))
         },
+        {
+          label: list.note ? `Nota: ${list.note}` : "Agregar una nota (Ej.: Cena del Señor)",
+          onPress: () => later(() => showSheet({ title: "Nota del listado", inputs: [{ key: "note", value: list.note || "", placeholder: "Ej.: Cena del Señor", maxLength: 60 }], onConfirm: ({ note }) => updateGroupList(code, list.id, { note: note.trim() }) }))
+        },
         { label: list.date ? `Fecha: ${formatListDate(list.date)}` : "Ponerle fecha", onPress: () => openDateSheet(list.date, (date) => updateGroupList(code, list.id, { date })) },
         {
           label: "Borrar listado",
@@ -105,6 +109,7 @@ export default function GroupListScreen() {
     <>
       <Stack.Screen options={{ title: list.name, headerRight: manage ? () => <MenuButton onPress={listMenu} /> : undefined }} />
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content}>
+        {list.note ? <Text style={[styles.note, { color: t.dark ? t.accent : "#8a6a1f" }]}>✦ {list.note}</Text> : null}
         <Text style={[styles.meta, { color: t.muted }]}>
           {[
             group.name,
@@ -157,6 +162,7 @@ export default function GroupListScreen() {
 const styles = StyleSheet.create({
   content: { padding: 14, paddingBottom: 140 },
   meta: { fontSize: 13, marginBottom: 8 },
+  note: { fontSize: 16, fontWeight: "800", marginBottom: 4 },
   actions: { flexDirection: "row", gap: 10, marginTop: 4 },
   help: { fontSize: 13, marginTop: 16, lineHeight: 19 }
 });
