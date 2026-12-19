@@ -33,16 +33,20 @@ export default function CatalogScreen() {
   }, [buscar]);
 
   // Originales = las del himnario; Nuevas = las que publicaron los administradores.
+  // Mis alabanzas = las que la persona guardó en su teléfono.
   const hasNew = hymns.some((h) => h.shared);
+  const hasMine = hymns.some((h) => h.mine);
   const chips = [
     { id: "", name: "Todas" },
+    ...(hasMine ? [{ id: "__mine", name: "★ Mis alabanzas" }] : []),
     ...(hasNew ? [{ id: "__orig", name: "Originales" }, { id: "__new", name: "Nuevas" }] : []),
     ...categories
   ];
 
   const { results, snippets } = useMemo(() => {
     let base = hymns;
-    if (category === "__orig") base = hymns.filter((h) => !h.shared);
+    if (category === "__mine") base = hymns.filter((h) => h.mine);
+    else if (category === "__orig") base = hymns.filter((h) => !h.shared && !h.mine);
     else if (category === "__new") base = hymns.filter((h) => h.shared);
     else {
       const active = categories.find((c) => c.id === category);
@@ -55,13 +59,18 @@ export default function CatalogScreen() {
     <View style={styles.screen}>
       <Tabs.Screen
         options={{
-          headerRight: singer || !HYMN_EDITING
-            ? undefined
-            : () => (
-                <Pressable hitSlop={8} onPress={() => router.push("/editar")} style={styles.headerAdd} accessibilityLabel="Agregar una alabanza">
-                  <Text style={styles.headerAddText}>＋ Agregar</Text>
-                </Pressable>
-              )
+          // Cualquiera puede agregar una alabanza suya ("Mis alabanzas"); con la edición de administrador
+          // encendida, "Agregar" publica para todos.
+          headerRight: () => (
+            <Pressable
+              hitSlop={8}
+              onPress={() => router.push(HYMN_EDITING && !singer ? "/editar" : "/editar?mine=1")}
+              style={styles.headerAdd}
+              accessibilityLabel="Agregar una alabanza"
+            >
+              <Text style={styles.headerAddText}>＋ Agregar</Text>
+            </Pressable>
+          )
         }}
       />
       <View style={styles.searchBox}>

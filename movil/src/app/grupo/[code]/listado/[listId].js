@@ -1,5 +1,6 @@
 // Un listado del grupo. Todos agregan, ordenan y cambian el tono; el administrador (o el cantante
 // que lo envió) quita, pone notas, cambia el nombre y la fecha. El administrador puede dirigirlo.
+import { useEffect } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { hymnByNumber, useCatalog } from "../../../../lib/catalog";
@@ -9,6 +10,7 @@ import {
   deleteGroupList,
   groupItemShift,
   isAdminOf,
+  markListSeen,
   moveInGroupList,
   removeFromGroupList,
   setGroupListNote,
@@ -35,6 +37,12 @@ export default function GroupListScreen() {
   const live = useLive();
   const singer = useSettings((s) => s.role === "cantante");
   const list = group?.lists.find((entry) => entry.id === listId) || null;
+  const exists = Boolean(list);
+
+  // Al abrirlo deja de salir como "Nuevo".
+  useEffect(() => {
+    if (exists) markListSeen(String(code), String(listId));
+  }, [exists, code, listId]);
 
   if (!list) {
     return (

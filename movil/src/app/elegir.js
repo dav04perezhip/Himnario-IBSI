@@ -17,7 +17,12 @@ export default function PickScreen() {
   const personal = useList(target === "list" ? listId : null);
   const group = useGroup(target === "group" ? code : null);
   const groupList = group?.lists.find((list) => list.id === listId) || null;
-  const { results, snippets } = useMemo(() => searchHymns(hymns, query), [hymns, query]);
+  // En un listado del grupo no salen "Mis alabanzas": los demás no las tienen en su teléfono.
+  const forGroup = target === "group";
+  const { results, snippets } = useMemo(
+    () => searchHymns(forGroup ? hymns.filter((h) => !h.mine) : hymns, query),
+    [hymns, query, forGroup]
+  );
 
   const included = new Set(personal ? personal.hymns : groupList ? groupList.items.map((item) => item.n) : []);
   const canRemove = personal || canManageGroupList(group, groupList);

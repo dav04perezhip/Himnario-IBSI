@@ -10,7 +10,8 @@ export function openAddToList(hymn) {
   const lists = listsStore.get();
   const singer = isSinger();
   const groupOptions = [];
-  if (!singer) {
+  // "Mis alabanzas" solo van a listados propios: los demás del grupo no las tienen.
+  if (!singer && !hymn.mine) {
     groupsStore.get().groups.forEach((group) => {
       group.lists.forEach((list) => {
         if (list.items.some((item) => item.n === hymn.number)) return;

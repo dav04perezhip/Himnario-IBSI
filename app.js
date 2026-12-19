@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.27";
+const APP_VERSION = "3.28";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -167,6 +167,7 @@ const elements = {
   saveLocalButton: document.querySelector("#saveLocalButton"),
   publishButton: document.querySelector("#publishButton"),
   adminButton: document.querySelector("#adminButton"),
+  suggestionsButton: document.querySelector("#suggestionsButton"),
   deleteCustomHymnButton: document.querySelector("#deleteCustomHymnButton"),
   catalogTools: document.querySelector("#catalogTools"),
   settingsView: document.querySelector("#settingsView"),
@@ -3386,7 +3387,12 @@ function wireEvents() {
     renderImportPreview();
   });
   elements.saveLocalButton.addEventListener("click", saveImportedHymn);
-  elements.publishButton.addEventListener("click", publishImportedHymn);
+  elements.publishButton.addEventListener("click", () => {
+    // Sin clave de administrador, el botón manda la alabanza al desarrollador para que la revise.
+    if (importerSends()) sendImportedHymnToDeveloper();
+    else publishImportedHymn();
+  });
+  elements.suggestionsButton.addEventListener("click", openSuggestions);
   elements.adminButton.addEventListener("click", async () => {
     if (getAdminPin()) {
       if (confirm("¿Salir del modo administrador en este dispositivo?")) {
@@ -4704,6 +4710,7 @@ function updateAdminUi() {
     refreshCatalog();
   }
   elements.adminButton.textContent = admin ? "Salir de administrador" : "Soy administrador";
+  elements.suggestionsButton.classList.toggle("hidden", !admin);
   if (currentHymn) {
     elements.editHymnButton.classList.toggle("hidden", !(currentHymn.custom || admin));
   }
@@ -4740,7 +4747,12 @@ function nextCustomNumber() {
   return customHymns.reduce((max, hymn) => Math.max(max, hymn.number + 1), CUSTOM_HYMN_START);
 }
 
-function openImporter(editNumber = null) {
+function importerSends() {
+  const kind = importerState?.editingKind;
+  return !getAdminPin() && kind !== "shared" && kind !== "original";
+}
+
+function openImporter(editNumber = null, suggestion = null) {
   scheduleNavSync();
   const editing = editNumber ? hymns.find((h) => h.number === editNumber) : null;
   const kind = editing ? (editing.shared ? "shared" : editing.custom ? "custom" : "original") : null;
@@ -4748,6 +4760,7 @@ function openImporter(editNumber = null) {
     editingNumber: editing ? editNumber : null,
     editingId: editing?.shared ? editing.id : null,
     editingKind: kind,
+    suggestionId: suggestion?.id || null,
     previewShift: 0
   };
   const forEveryone = kind === "shared" || kind === "original";
@@ -4758,12 +4771,17 @@ function openImporter(editNumber = null) {
     ? (forEveryone ? `Corregir alabanza ${editing.number} (para todos)` : "Editar alabanza")
     : "Agregar alabanza";
   elements.saveLocalButton.classList.toggle("hidden", forEveryone);
-  elements.publishButton.textContent = forEveryone ? "Guardar cambios para todos" : "Publicar para todos";
-  elements.importTitle.value = editing?.title || "";
-  elements.importArtist.value = editing?.artist || "";
-  elements.importKey.value = editing?.originalKey || "";
+  elements.publishButton.textContent = forEveryone
+    ? "Guardar cambios para todos"
+    : importerSends() ? "Enviar al desarrollador" : "Publicar para todos";
+  const source = editing || suggestion;
+  elements.importTitle.value = source?.title || "";
+  elements.importArtist.value = source?.artist || "";
+  elements.importKey.value = source?.originalKey || "";
   // Al editar, las divisiones (Estrofa, Coro, Final…) se escriben en el texto para poder cambiarlas.
-  elements.importText.value = editing ? ChordPro.withSectionLabels(stripHeader(getHymnText(editing))) : "";
+  elements.importText.value = editing
+    ? ChordPro.withSectionLabels(stripHeader(getHymnText(editing)))
+    : suggestion ? ChordPro.withSectionLabels(stripHeader(suggestion.cho)) : "";
   elements.deleteCustomHymnButton.textContent = kind === "original" ? "Volver a la original" : "Eliminar";
   elements.deleteCustomHymnButton.classList.toggle("hidden", !editing || (kind === "original" && !editing.fixed));
   clearImportError();
@@ -4972,6 +4990,9 @@ async function publishImportedHymn() {
   elements.publishButton.disabled = false;
   if (!data?.song) return;
 
+  // Era una alabanza que alguien mandó: ya está publicada, se quita de "Alabanzas enviadas".
+  if (importerState.suggestionId) await callSharedApi("DELETE", `/suggestions/${importerState.suggestionId}`);
+
   // Si era una alabanza guardada solo en este dispositivo, ya no hace falta la copia local.
   if (importerState.editingKind === "custom") {
     const oldNumber = importerState.editingNumber;
@@ -4994,11 +5015,89 @@ async function publishImportedHymn() {
   openViewer(data.song.number);
 }
 
-function saveImportedHymn() {
+// "Enviar al desarrollador": se guarda para la persona (Mis alabanzas) y se manda al encargado,
+// que la revisa y, si está bien, la publica para todos.
+function sendImportedHymnToDeveloper() {
   const result = buildImportedHymn();
   if (result.error) {
     showImportError(result.error, result.field);
     return;
+  }
+  const number = saveImportedHymn({ quiet: true });
+  if (!number) return;
+  const { title, artist, originalKey, preferFlats, cho } = result.hymn;
+  openSheet("Enviar al desarrollador", (body) => {
+    const note = document.createElement("p");
+    note.className = "sheet-note";
+    note.textContent = "La revisa y, si está bien, la agrega al himnario para que la tengan todos. Ya quedó guardada para ti en este dispositivo.";
+    const from = makeInput("text", { value: savedMyName(), maxLength: 40, placeholder: "Ej.: David" });
+    const message = makeInput("text", { maxLength: 200, placeholder: "Ej.: La cantamos en Navidad" });
+    let busy = false;
+    body.append(note, sheetField("Tu nombre (opcional)", from), sheetField("Algo que quieras decirle (opcional)", message), sheetButtons(["Enviar", "primary", async (event) => {
+      if (busy) return;
+      busy = true;
+      event.currentTarget.disabled = true;
+      try {
+        const response = await fetch(`${SHARED_API}/suggestions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, artist, key: originalKey, flats: preferFlats, cho, from: from.value.trim(), note: message.value.trim() })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "No se pudo enviar. Intenta más tarde.");
+        closeSheet();
+        showToast("¡Enviada! Gracias. Cuando se agregue, les aparecerá a todos.");
+      } catch (error) {
+        busy = false;
+        event.currentTarget.disabled = false;
+        showToast(error instanceof TypeError ? "Para enviarla necesitas internet. Ya está guardada para ti." : error.message);
+      }
+    }], ["Ahora no", "secondary-dark", closeSheet]));
+  });
+}
+
+// Administrador: las alabanzas que mandó la gente. Se abren en el editor para revisarlas y publicarlas.
+async function openSuggestions() {
+  const data = await callSharedApi("GET", "/suggestions");
+  if (!data) return;
+  const list = Array.isArray(data.suggestions) ? data.suggestions : [];
+  openSheet(`Alabanzas enviadas (${list.length})`, (body) => {
+    if (!list.length) {
+      const empty = document.createElement("p");
+      empty.className = "sheet-note";
+      empty.textContent = "No hay alabanzas esperando revisión.";
+      body.append(empty);
+      return;
+    }
+    list.forEach((item) => {
+      const when = new Date(item.created).toLocaleDateString("es", { day: "numeric", month: "short" });
+      const hint = [item.from ? `De ${item.from}` : "", when, item.note ? `“${item.note}”` : ""].filter(Boolean).join(" · ");
+      body.append(sheetAction(item.title, () => {
+        openSheet(item.title, (inner) => {
+          inner.append(
+            sheetAction("Revisar y publicar", () => {
+              closeSheet();
+              openImporter(null, item);
+            }, { hint: "Se abre en el editor. Al publicarla se quita de esta lista." }),
+            sheetAction("Descartar", async () => {
+              if (!confirm(`¿Descartar “${item.title}”? Se quita de la lista.`)) return;
+              const removed = await callSharedApi("DELETE", `/suggestions/${item.id}`);
+              if (!removed) return;
+              closeSheet();
+              showToast("Descartada.");
+            }, { danger: true })
+          );
+        });
+      }, { hint }));
+    });
+  });
+}
+
+function saveImportedHymn({ quiet = false } = {}) {
+  const result = buildImportedHymn();
+  if (result.error) {
+    showImportError(result.error, result.field);
+    return null;
   }
 
   const editing = importerState.editingKind === "custom" ? importerState.editingNumber : null;
@@ -5012,8 +5111,9 @@ function saveImportedHymn() {
   mergeCustomHymnsIntoCatalog();
   renderCatalog(hymns);
   closeImporter();
-  showToast(editing ? "Alabanza actualizada." : "Alabanza guardada en este dispositivo.");
+  if (!quiet) showToast(editing ? "Alabanza actualizada." : "Alabanza guardada para ti en este dispositivo.");
   openViewer(number);
+  return number;
 }
 
 async function deleteCustomHymn() {

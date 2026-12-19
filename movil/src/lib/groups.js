@@ -7,6 +7,7 @@ import { createStore, readJson, useStore, writeJson } from "./store";
 import { isSinger, settingsStore, updateSettings } from "./settings";
 import { showToast } from "./toast";
 import { getList, rememberSent } from "./lists";
+import { MINE_FIRST_NUMBER } from "./mine";
 import { showSheet } from "../components/Sheet";
 
 const KEY = "ibsi-app-groups-v1";
@@ -25,8 +26,44 @@ const pendingCreates = new Map();
 
 // ---------- Estado guardado ----------
 
+// ---------- Avisos: listados nuevos del grupo ----------
+// Se recuerda qué listados ya vio la persona. Uno que creó otro y que todavía no abrió es "nuevo":
+// sale en Inicio, en la pestaña Grupos (con un numerito) y con la etiqueta "Nuevo" en el grupo.
+const SEEN_KEY = "ibsi-app-seen-lists-v1";
+const seenStore = createStore({});
+
+export function useSeenLists() {
+  return useStore(seenStore);
+}
+
+// Listados nuevos de un grupo (creados por otro y sin abrir). Si el grupo nunca se había
+// sincronizado en este teléfono, nada es nuevo (al unirse no se marcan todos los viejos).
+export function newListsOf(group, seen) {
+  const ids = seen[group.code];
+  if (!ids || !group.me) return [];
+  return group.lists.filter((list) => !ids.includes(list.id) && list.by !== group.me.id);
+}
+
+export function markListSeen(code, id) {
+  const ids = seenStore.get()[code];
+  if (!ids || ids.includes(id)) return;
+  seenStore.set((state) => ({ ...state, [code]: [...ids, id] }));
+  writeJson(SEEN_KEY, seenStore.get());
+}
+
+function seedSeen(code, lists) {
+  const state = seenStore.get();
+  // Se guardan solo los que siguen existiendo, para que no crezca para siempre.
+  const ids = state[code] ? state[code].filter((id) => lists.some((list) => list.id === id)) : lists.map((list) => list.id);
+  if (state[code] && ids.length === state[code].length) return;
+  seenStore.set({ ...state, [code]: ids });
+  writeJson(SEEN_KEY, seenStore.get());
+}
+
 export async function loadGroups() {
   const saved = await readJson(KEY, []);
+  const seen = await readJson(SEEN_KEY, {});
+  seenStore.set(seen && typeof seen === "object" ? seen : {});
   const groups = (Array.isArray(saved) ? saved : [])
     .filter((group) => group && /^[A-Z0-9]{6}$/.test(group.code))
     .slice(0, MAX_LOCAL_GROUPS)
@@ -240,6 +277,7 @@ function handleMessage(conn, message) {
       });
       conn.retries = 0;
       setStatus(code, "online");
+      seedSeen(code, message.lists);
       if (conn.joinName) showToast(`Ya estás en el grupo “${message.group.name}”.`);
       conn.joinName = "";
       persist();
@@ -417,7 +455,9 @@ export function sendPersonalListToGroup(localListId, code) {
   const list = getList(localListId);
   const group = getGroup(code);
   if (!list || !group) return false;
-  const items = list.hymns.map((n) => {
+  // "Mis alabanzas" se quedan fuera: los demás del grupo no las tienen.
+  if (list.hymns.some((n) => n >= MINE_FIRST_NUMBER)) showToast("Tus alabanzas (★) no se envían al grupo: solo están en tu teléfono.");
+  const items = list.hymns.filter((n) => n < MINE_FIRST_NUMBER).map((n) => {
     const item = { n };
     if (Number.isInteger(list.keys?.[n])) item.k = list.keys[n];
     if (list.notes?.[n]) item.o = list.notes[n];

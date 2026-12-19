@@ -170,7 +170,7 @@ export function Viewer({ hymn, shift, onShift, nav, note, singer, director, foll
       <ScrollView ref={scrollRef} contentContainerStyle={[styles.sheet, { paddingBottom: 150 + insets.bottom }]}>
         <View ref={contentRef} collapsable={false}>
         <Text style={styles.title}>
-          {hymn.custom ? "" : <Text style={styles.titleNumber}>{hymn.number}. </Text>}
+          {hymn.custom || hymn.mine ? "" : <Text style={styles.titleNumber}>{hymn.number}. </Text>}
           {hymn.title}
         </Text>
         {hymn.artist ? <Text style={styles.artist}>{hymn.artist}</Text> : null}

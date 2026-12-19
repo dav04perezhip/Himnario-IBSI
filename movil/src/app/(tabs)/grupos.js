@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { useGroups, groupsStore } from "../../lib/groups";
+import { useGroups, groupsStore, newListsOf, useSeenLists } from "../../lib/groups";
 import { useSettings } from "../../lib/settings";
 import { useStore } from "../../lib/store";
 import { useTheme } from "../../lib/theme";
@@ -13,6 +13,7 @@ export default function GroupsScreen() {
   const t = useTheme();
   const groups = useGroups();
   const status = useStore(groupsStore, (s) => s.status);
+  const seen = useSeenLists();
   const singer = useSettings((s) => s.role === "cantante");
   const { unirme } = useLocalSearchParams();
 
@@ -44,6 +45,7 @@ export default function GroupsScreen() {
       {groups.map((group) => {
         const online = status[group.code] === "online";
         const others = (group.members || []).filter((m) => m.online && m.id !== group.me?.id).length;
+        const fresh = newListsOf(group, seen).length;
         return (
           <Card key={group.code} onPress={() => router.push(`/grupo/${group.code}`)}>
             <View style={styles.row}>
@@ -57,6 +59,7 @@ export default function GroupsScreen() {
                   ].join(" · ")}
                 </Text>
               </View>
+              {fresh ? <Text style={[styles.live, { backgroundColor: t.accent, color: "#1b1b1b" }]}>{fresh} NUEVO{fresh === 1 ? "" : "S"}</Text> : null}
               {group.live && !singer ? <Text style={[styles.live, { backgroundColor: t.live }]}>EN VIVO</Text> : null}
               <View style={[styles.dot, { backgroundColor: online ? "#1f8a5b" : t.border }]} />
             </View>

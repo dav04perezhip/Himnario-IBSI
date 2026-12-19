@@ -1,4 +1,6 @@
 // Agregar una alabanza nueva (para todos) o corregir una que ya existe.
+// Con ?mine=1 (o abriendo una de "Mis alabanzas") es para la persona: se guarda solo en su teléfono
+// y desde aquí mismo la puede enviar al desarrollador para que la agregue al himnario.
 // Se pega la canción con los acordes en la línea de arriba; abajo se ve al instante cómo va a quedar,
 // con el mismo aspecto que la alabanza abierta.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -27,13 +29,15 @@ import {
   signInAdmin
 } from "../lib/admin";
 import { readJson, writeJson } from "../lib/store";
+import { deleteMine, getMine, saveMine, sendMineToDeveloper } from "../lib/mine";
+import { settingsStore } from "../lib/settings";
 import { useTheme } from "../lib/theme";
 import { showToast } from "../lib/toast";
 import { HymnPreview } from "../components/Viewer";
 import { Button } from "../components/ui";
 import { confirmSheet, showSheet } from "../components/Sheet";
 
-const DRAFT_KEY = "ibsi-app-hymn-draft-v1";
+const DRAFT_KEYS = { new: "ibsi-app-hymn-draft-v1", "mine-new": "ibsi-app-mine-draft-v1" };
 const ACCESSORY_ID = "hymn-sections";
 const SECTIONS = [
   ["Estrofa", "Estrofa"],
@@ -51,10 +55,15 @@ const MONO = Platform.select({ ios: "Menlo", android: "monospace", default: "mon
 export default function HymnEditor() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
-  const { number } = useLocalSearchParams();
+  const { number, mine: mineParam } = useLocalSearchParams();
   useCatalog();
   const existing = number ? hymnByNumber(number) : null;
-  const kind = existing ? (existing.shared ? "shared" : "original") : "new";
+  const kind = existing
+    ? existing.mine ? "mine" : existing.shared ? "shared" : "original"
+    : mineParam ? "mine-new" : "new";
+  const forMe = kind === "mine" || kind === "mine-new";
+  const DRAFT_KEY = DRAFT_KEYS[kind];
+  const sentAt = kind === "mine" ? getMine(existing.number)?.sentAt : 0;
 
   const [title, setTitle] = useState(existing?.title || "");
   const [artist, setArtist] = useState(existing?.artist || "");
@@ -65,11 +74,11 @@ export default function HymnEditor() {
   const [mode, setMode] = useState("write");
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const draftLoaded = useRef(kind !== "new");
+  const draftLoaded = useRef(!DRAFT_KEY);
 
   // Borrador de una alabanza nueva: si se sale sin publicar, se recupera al volver.
   useEffect(() => {
-    if (kind !== "new") return;
+    if (!DRAFT_KEY) return;
     readJson(DRAFT_KEY, null).then((draft) => {
       if (draft && (draft.title || draft.text)) {
         setTitle(draft.title || "");
@@ -80,13 +89,13 @@ export default function HymnEditor() {
       }
       draftLoaded.current = true;
     });
-  }, [kind]);
+  }, [DRAFT_KEY]);
 
   useEffect(() => {
-    if (kind !== "new" || !draftLoaded.current) return undefined;
+    if (!DRAFT_KEY || !draftLoaded.current) return undefined;
     const timer = setTimeout(() => writeJson(DRAFT_KEY, { title, artist, key, text }), 600);
     return () => clearTimeout(timer);
-  }, [kind, title, artist, key, text]);
+  }, [DRAFT_KEY, title, artist, key, text]);
 
   const body = useMemo(() => bodyAsChordPro(text), [text]);
   const shownKey = detectedKey(key, body);
@@ -130,8 +139,60 @@ export default function HymnEditor() {
       });
     });
 
+  // Mis alabanzas: se guarda en el teléfono. Devuelve el número o null si falta algo.
+  const saveForMe = async () => {
+    const result = buildHymn({ title, artist, key, text });
+    if (result.error) {
+      setError(result.error);
+      setMode("write");
+      return null;
+    }
+    const saved = saveMine(result.hymn, kind === "mine" ? existing.number : null);
+    if (DRAFT_KEY) await writeJson(DRAFT_KEY, null);
+    return saved;
+  };
+
+  const leaveTo = (saved) => {
+    if (kind === "mine-new") router.replace(`/alabanza/${saved}`);
+    else router.back();
+  };
+
+  const sendToDeveloper = async () => {
+    if (busy) return;
+    const saved = await saveForMe();
+    if (!saved) return;
+    showSheet({
+      title: "Enviar al desarrollador",
+      message:
+        "La revisa y, si está bien, la agrega al himnario para que la tengan todos. Mientras tanto, ya está guardada en tu teléfono.",
+      inputs: [
+        { key: "from", label: "Tu nombre (opcional)", value: settingsStore.get().myName || "", maxLength: 40 },
+        { key: "note", label: "Algo que quieras decirle (opcional)", placeholder: "Ej.: La cantamos en Navidad", maxLength: 200 }
+      ],
+      confirmLabel: "Enviar",
+      onConfirm: async ({ from, note }) => {
+        setBusy(true);
+        try {
+          await sendMineToDeveloper(saved, { from: from.trim(), note: note.trim() });
+          showToast("¡Enviada! Gracias. Cuando se agregue, les aparecerá a todos.");
+          leaveTo(saved);
+        } finally {
+          setBusy(false);
+        }
+      },
+      onCancel: () => leaveTo(saved)
+    });
+  };
+
   const save = async () => {
     if (busy) return;
+    if (forMe) {
+      const saved = await saveForMe();
+      if (!saved) return;
+      showToast(kind === "mine-new" ? "Guardada en Mis alabanzas." : "Cambios guardados.");
+      leaveTo(saved);
+      return;
+    }
     const result = buildHymn({ title, artist, key, text });
     if (result.error) {
       setError(result.error);
@@ -163,7 +224,18 @@ export default function HymnEditor() {
   };
 
   const remove = () => {
-    if (kind === "shared") {
+    if (kind === "mine") {
+      confirmSheet({
+        title: `¿Eliminar “${existing.title}”?`,
+        message: "Se borra de tu teléfono y de tus listados.",
+        confirmLabel: "Sí, eliminar",
+        onConfirm: () => {
+          deleteMine(existing.number);
+          showToast("Alabanza eliminada.");
+          router.dismissTo("/alabanzas");
+        }
+      });
+    } else if (kind === "shared") {
       confirmSheet({
         title: `¿Eliminar “${existing.title}”?`,
         message: "Se quita para todos. Las alabanzas que van después cambian de número.",
@@ -188,7 +260,11 @@ export default function HymnEditor() {
     }
   };
 
-  const headerTitle = kind === "new" ? "Agregar alabanza" : `Corregir ${existing.number}`;
+  const headerTitle = {
+    new: "Agregar alabanza",
+    "mine-new": "Nueva alabanza",
+    mine: "Editar alabanza"
+  }[kind] || `Corregir ${existing.number}`;
   const saveLabel = kind === "new" ? "Publicar" : "Guardar";
   const chips = (
     <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
@@ -325,7 +401,26 @@ export default function HymnEditor() {
             </View>
           ) : null}
 
-          <Button label={busy ? "Guardando…" : kind === "new" ? "Publicar para todos" : "Guardar cambios para todos"} onPress={save} disabled={busy} style={{ marginTop: 16 }} />
+          {forMe ? (
+            <>
+              <Button label="Guardar para mí" onPress={save} disabled={busy} style={{ marginTop: 16 }} />
+              <Button
+                label={busy ? "Enviando…" : sentAt ? "Enviar otra vez al desarrollador" : "Enviar al desarrollador"}
+                kind="soft"
+                onPress={sendToDeveloper}
+                disabled={busy}
+                style={{ marginTop: 10 }}
+              />
+              <Text style={[styles.hint, { color: t.muted, textAlign: "center" }]}>
+                {sentAt
+                  ? "Ya la enviaste. Si la cambiaste, puedes enviarla otra vez."
+                  : "“Guardar para mí” la deja solo en tu teléfono. Si la envías, el desarrollador la revisa y la agrega para todos."}
+              </Text>
+            </>
+          ) : (
+            <Button label={busy ? "Guardando…" : kind === "new" ? "Publicar para todos" : "Guardar cambios para todos"} onPress={save} disabled={busy} style={{ marginTop: 16 }} />
+          )}
+          {kind === "mine" ? <Button label="Eliminar esta alabanza" kind="danger" onPress={remove} style={{ marginTop: 10 }} /> : null}
           {kind === "shared" || (kind === "original" && existing?.fixed) ? (
             <Button
               label={kind === "shared" ? "Eliminar esta alabanza" : "Volver a la original"}

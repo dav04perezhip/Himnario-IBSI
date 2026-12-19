@@ -25,6 +25,8 @@ const DEFAULT_CATEGORIES = [
 ].map((category, index) => ({ ...category, include: [], exclude: [], sort: index }));
 
 const emptyShared = { songs: [], fixes: [], categories: [] };
+// Mis alabanzas (guardadas en este teléfono). Va antes del catálogo porque build() la usa.
+let mineHymns = [];
 export const catalogStore = createStore(build(emptyShared));
 let shared = emptyShared;
 let started = false;
@@ -86,6 +88,7 @@ function build({ songs, fixes, categories }) {
     return { ...hymn, artist: hymn.artist || "", cho: baseTexts[String(hymn.number)] || "" };
   });
   songs.forEach((song) => list.push({ ...song, shared: true }));
+  mineHymns.forEach((song) => list.push({ ...song, mine: true }));
   list.sort((a, b) => a.number - b.number);
   const hymns = list.map((hymn) => ({ ...hymn, searchText: searchTextFor(hymn) }));
   const byNumber = new Map(hymns.map((hymn) => [hymn.number, hymn]));
@@ -113,6 +116,12 @@ function build({ songs, fixes, categories }) {
 
 function publish(next) {
   shared = next;
+  catalogStore.set(build(shared));
+}
+
+// Mis alabanzas (las guardadas en este teléfono) entran al catálogo como las demás.
+export function setMineHymns(list) {
+  mineHymns = list;
   catalogStore.set(build(shared));
 }
 

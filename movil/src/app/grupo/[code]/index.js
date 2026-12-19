@@ -14,9 +14,11 @@ import {
   renameGroup,
   renameMeInGroup,
   setMemberRole,
+  newListsOf,
   useGroup,
   useGroupStatus,
-  useLive
+  useLive,
+  useSeenLists
 } from "../../../lib/groups";
 import { formatListDate, formatLongDate, formatTime12, listsStore } from "../../../lib/lists";
 import { useSettings } from "../../../lib/settings";
@@ -32,6 +34,8 @@ export default function GroupScreen() {
   const { code } = useLocalSearchParams();
   const t = useTheme();
   const group = useGroup(code);
+  const seen = useSeenLists();
+  const newIds = new Set(group ? newListsOf(group, seen).map((list) => list.id) : []);
   const status = useGroupStatus(code);
   const live = useLive();
   const singer = useSettings((s) => s.role === "cantante");
@@ -140,7 +144,7 @@ export default function GroupScreen() {
         <View style={styles.statusRow}>
           <View style={[styles.dot, { backgroundColor: status === "online" ? "#1f8a5b" : t.border }]} />
           <Text style={{ color: t.muted, fontSize: 13 }}>
-            {status === "online" ? "Conectado" : status === "connecting" ? "Conectando…" : "Sin conexión, reintentando…"} · Código {group.code}
+            {status === "online" ? "Conectado" : status === "connecting" ? "Conectando…" : "Sin internet: puedes ver los listados guardados"} · Código {group.code}
           </Text>
         </View>
 
@@ -188,7 +192,10 @@ export default function GroupScreen() {
             ) : null}
             {lists.map((list) => (
               <Card key={list.id} onPress={() => router.push(`/grupo/${code}/listado/${list.id}`)}>
-                <Text style={[styles.listName, { color: t.text }]}>{list.name}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={[styles.listName, { color: t.text, flexShrink: 1 }]}>{list.name}</Text>
+                  {newIds.has(list.id) ? <Text style={[styles.newPill, { backgroundColor: t.accent }]}>NUEVO</Text> : null}
+                </View>
                 {list.note ? <Text style={[styles.note, { color: t.dark ? t.accent : "#8a6a1f" }]}>✦ {list.note}</Text> : null}
                 <Text style={{ color: t.muted, fontSize: 13, marginTop: 4 }}>
                   {[
@@ -238,6 +245,7 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", borderRadius: 12, padding: 4, marginTop: 14 },
   tab: { flex: 1, alignItems: "center", paddingVertical: 9, borderRadius: 9 },
   listName: { fontSize: 17, fontWeight: "800" },
+  newPill: { flexShrink: 0, color: "#1b1b1b", fontSize: 11, fontWeight: "900", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
   tag: { marginTop: 6, fontWeight: "700", fontSize: 13 },
   note: { marginTop: 3, fontWeight: "800", fontSize: 14 },
   memberRow: { flexDirection: "row", alignItems: "center", gap: 10 },

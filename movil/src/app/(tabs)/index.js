@@ -5,8 +5,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { hymnByNumber, useCatalog } from "../../lib/catalog";
-import { formatListDate, splitLists, useLists } from "../../lib/lists";
-import { followLive, useGroups, useLive } from "../../lib/groups";
+import { formatListDate, formatTime12, splitLists, useLists } from "../../lib/lists";
+import { followLive, newListsOf, useGroups, useLive, useSeenLists } from "../../lib/groups";
 import { useSettings } from "../../lib/settings";
 import { useTheme } from "../../lib/theme";
 import { Button, Card } from "../../components/ui";
@@ -31,6 +31,7 @@ export default function HomeScreen() {
   const lists = useLists();
   const groups = useGroups();
   const live = useLive();
+  const seen = useSeenLists();
   const myName = useSettings((s) => s.myName);
   const recent = useSettings((s) => s.recent || []);
 
@@ -44,6 +45,11 @@ export default function HomeScreen() {
   const liveGroup = groups.find((g) => g.live && g.live.directorId !== g.me?.id) || null;
   const director = liveGroup ? liveGroup.members?.find((m) => m.id === liveGroup.live.directorId) : null;
   const following = Boolean(liveGroup && live?.group === liveGroup.code && live.role === "follower");
+
+  // Avisos: listados que crearon otros en mis grupos y que todavía no abro.
+  const notices = groups
+    .flatMap((group) => newListsOf(group, seen).map((list) => ({ group, list })))
+    .sort((a, b) => (b.list.created || 0) - (a.list.created || 0));
 
   const shortcuts = [
     { icon: "musical-notes", label: "Alabanzas", onPress: () => router.navigate("/alabanzas") },
@@ -81,6 +87,31 @@ export default function HomeScreen() {
           </View>
           <Text style={styles.liveAction}>{following ? "Ver" : "Seguir"}</Text>
         </Pressable>
+      ) : null}
+
+      {notices.length ? (
+        <>
+          <Text style={styles.section}>Avisos</Text>
+          {notices.slice(0, 4).map(({ group, list }) => (
+            <Pressable
+              key={`${group.code}-${list.id}`}
+              onPress={() => router.push(`/grupo/${group.code}/listado/${list.id}`)}
+              style={({ pressed }) => [styles.notice, pressed && { opacity: 0.7 }]}
+            >
+              <Ionicons name="notifications" size={20} color={t.dark ? t.accent : "#8a6a1f"} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.noticeTitle} numberOfLines={1}>{list.name}</Text>
+                <Text style={styles.noticeText} numberOfLines={1}>
+                  {[list.byName ? `${list.byName} creó un listado` : "Listado nuevo", group.name, list.time ? formatTime12(list.time) : ""]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+              <Text style={styles.noticeAction}>Ver</Text>
+            </Pressable>
+          ))}
+          {notices.length > 4 ? <Text style={styles.small}>Y {notices.length - 4} más en Grupos.</Text> : null}
+        </>
       ) : null}
 
       <Text style={styles.section}>{next ? "Tu próximo listado" : "Empieza aquí"}</Text>
@@ -135,7 +166,7 @@ export default function HomeScreen() {
             {recentHymns.map((h) => (
               <Pressable key={h.number} onPress={() => router.push(`/alabanza/${h.number}`)} style={({ pressed }) => [styles.chip, pressed && { opacity: 0.6 }]}>
                 <Text style={styles.chipText} numberOfLines={1}>
-                  <Text style={styles.chipNumber}>{h.number}</Text> · {h.title}
+                  <Text style={styles.chipNumber}>{h.mine ? "★" : h.number}</Text> · {h.title}
                 </Text>
               </Pressable>
             ))}
@@ -164,6 +195,20 @@ function makeStyles(t) {
     rowBetween: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 10 },
     listName: { color: t.text, fontSize: 17, fontWeight: "800", flexShrink: 1 },
     small: { color: t.muted, fontSize: 13 },
+    notice: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      backgroundColor: t.surface,
+      borderColor: t.dark ? t.accent : "#d9b765",
+      borderWidth: 1,
+      borderRadius: 14,
+      padding: 12,
+      marginBottom: 8
+    },
+    noticeTitle: { color: t.text, fontSize: 16, fontWeight: "800" },
+    noticeText: { color: t.muted, fontSize: 13, marginTop: 2 },
+    noticeAction: { color: t.dark ? t.accent : "#8a6a1f", fontWeight: "800", fontSize: 15 },
     listPreview: { color: t.muted, fontSize: 14, marginTop: 4, lineHeight: 20 },
     actions: { flexDirection: "row", gap: 10, marginTop: 12 },
     grid: { flexDirection: "row", gap: 10, marginTop: 18 },

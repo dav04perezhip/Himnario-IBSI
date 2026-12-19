@@ -108,10 +108,15 @@ export default function HymnScreen() {
     <>
       <Stack.Screen
         options={{
-          title: directing ? "🔴 Dirigiendo" : `${hymn.number}. ${hymn.title}`,
+          title: directing ? "🔴 Dirigiendo" : hymn.mine ? `★ ${hymn.title}` : `${hymn.number}. ${hymn.title}`,
           headerRight: () => (
             <View style={styles.headerButtons}>
-              {HYMN_EDITING && admin && !directing && !singer ? (
+              {hymn.mine && !directing ? (
+                <Pressable hitSlop={8} onPress={() => router.push(`/editar?number=${hymn.number}`)} style={styles.headerButton}>
+                  <Text style={styles.headerText}>Editar</Text>
+                </Pressable>
+              ) : null}
+              {HYMN_EDITING && admin && !directing && !singer && !hymn.mine ? (
                 <Pressable hitSlop={8} onPress={() => router.push(`/editar?number=${hymn.number}`)} style={styles.headerButton}>
                   <Text style={styles.headerText}>Corregir</Text>
                 </Pressable>

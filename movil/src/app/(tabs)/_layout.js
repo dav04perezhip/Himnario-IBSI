@@ -3,6 +3,7 @@ import { router, Tabs, usePathname } from "expo-router";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../lib/theme";
+import { newListsOf, useGroups, useSeenLists } from "../../lib/groups";
 
 function tabIcon(name) {
   function TabIcon({ color, size }) {
@@ -39,6 +40,9 @@ function EdgeBack() {
 export default function TabsLayout() {
   const pathname = usePathname();
   const theme = useTheme();
+  const groups = useGroups();
+  const seen = useSeenLists();
+  const fresh = groups.reduce((sum, group) => sum + newListsOf(group, seen).length, 0);
   return (
     <View style={{ flex: 1 }}>
     <Tabs
@@ -56,7 +60,10 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: "Inicio", headerTitle: "Himnario IBSI", tabBarIcon: ICONS.index }} />
       <Tabs.Screen name="alabanzas" options={{ title: "Alabanzas", tabBarIcon: ICONS.alabanzas }} />
       <Tabs.Screen name="listados" options={{ title: "Listados", tabBarIcon: ICONS.listados }} />
-      <Tabs.Screen name="grupos" options={{ title: "Grupos", tabBarIcon: ICONS.grupos }} />
+      <Tabs.Screen
+        name="grupos"
+        options={{ title: "Grupos", tabBarIcon: ICONS.grupos, tabBarBadge: fresh || undefined, tabBarBadgeStyle: { backgroundColor: theme.accent, color: "#1b1b1b" } }}
+      />
       <Tabs.Screen name="ajustes" options={{ title: "Ajustes", tabBarIcon: ICONS.ajustes }} />
     </Tabs>
     {pathname !== "/" ? <EdgeBack /> : null}

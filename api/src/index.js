@@ -20,6 +20,9 @@
 //   GET    /groups/:code/ws   → WebSocket del grupo (listados, historial y dirección en vivo)
 //   POST   /lists             → guardar un listado para compartir: devuelve { code } (enlace corto)
 //   GET    /lists/:code       → el listado compartido
+//   POST   /suggestions       → mandar una alabanza al encargado para que la agregue al himnario
+//   GET    /suggestions       → las alabanzas enviadas                         (requiere clave)
+//   DELETE /suggestions/:id   → quitar una de la lista (ya se publicó o se descartó) (requiere clave)
 //
 // GET /songs también devuelve `fixes`: las correcciones de las originales.
 //
@@ -87,6 +90,15 @@ export default {
       }
 
       if (request.method === "GET" && path === "/songs") return listSongs(env, cors);
+
+      // Alabanzas enviadas al encargado: cualquiera puede mandar una; solo el administrador las ve.
+      if (request.method === "POST" && path === "/suggestions") return createSuggestion(request, env, cors);
+      const suggestionMatch = /^\/suggestions\/([A-Za-z0-9-]{8,64})$/.exec(path);
+      if (path === "/suggestions" || suggestionMatch) {
+        if (!isAdmin(request, env)) return unauthorized(cors);
+        if (request.method === "GET" && path === "/suggestions") return listSuggestions(env, cors);
+        if (request.method === "DELETE" && suggestionMatch) return deleteSuggestion(suggestionMatch[1], env, cors);
+      }
       if (request.method === "GET" && path === "/auth") {
         return isAdmin(request, env) ? json({ ok: true }, 200, cors) : unauthorized(cors);
       }
@@ -120,7 +132,10 @@ async function overLimit(request, env, path) {
   const ip = request.headers.get("CF-Connecting-IP") || "local";
   try {
     // Clave de administrador: pocos intentos por minuto.
-    const touchesPin = path === "/auth" || (request.method !== "GET" && /^\/(songs|fixes|categories)/.test(path));
+    const touchesPin =
+      path === "/auth" ||
+      (request.method !== "GET" && /^\/(songs|fixes|categories)/.test(path)) ||
+      (request.method !== "POST" && path.startsWith("/suggestions"));
     if (touchesPin && env.PIN_LIMIT) return !(await env.PIN_LIMIT.limit({ key: ip })).success;
     // Crear grupos, sesiones en vivo y enlaces de listados.
     if (request.method === "POST" && env.CREATE_LIMIT) return !(await env.CREATE_LIMIT.limit({ key: ip })).success;
@@ -182,6 +197,63 @@ async function readSong(request) {
 }
 
 const COLUMNS = "id, number, title, artist, key, flats, cho, updated_at";
+const MAX_SUGGESTIONS = 300;
+
+async function createSuggestion(request, env, cors) {
+  const copy = request.clone();
+  const { song, error } = await readSong(request);
+  if (error) return json({ error }, 400, cors);
+  const extra = await copy.json().catch(() => ({}));
+  const fromName = String(extra.from || "").trim().slice(0, 40);
+  const note = String(extra.note || "").trim().slice(0, 200);
+  try {
+    const waiting = await env.DB.prepare("SELECT COUNT(*) AS n FROM suggestions").first();
+    if ((waiting?.n || 0) >= MAX_SUGGESTIONS) {
+      return json({ error: "Hay muchas alabanzas esperando revisión. Intenta en unos días." }, 503, cors);
+    }
+    // La misma alabanza dos veces (mismo título y letra) no se guarda repetida.
+    const same = await env.DB.prepare("SELECT id FROM suggestions WHERE title = ?1 AND cho = ?2").bind(song.title, song.cho).first();
+    if (same) return json({ ok: true, id: same.id }, 200, cors);
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO suggestions (id, title, artist, key, flats, cho, from_name, note, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`
+    ).bind(id, song.title, song.artist, song.key, song.flats, song.cho, fromName, note, Date.now()).run();
+    return json({ ok: true, id }, 201, cors);
+  } catch (e) {
+    console.error(e);
+    return json({ error: "No se pudo enviar. Intenta más tarde." }, 503, cors);
+  }
+}
+
+async function listSuggestions(env, cors) {
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT id, title, artist, key, flats, cho, from_name, note, created_at FROM suggestions ORDER BY created_at"
+    ).all();
+    return json({
+      suggestions: results.map((row) => ({
+        id: row.id,
+        title: row.title,
+        artist: row.artist,
+        originalKey: row.key,
+        preferFlats: Boolean(row.flats),
+        cho: row.cho,
+        from: row.from_name,
+        note: row.note,
+        created: row.created_at
+      }))
+    }, 200, cors);
+  } catch {
+    // La tabla todavía no existe (falta ejecutar suggestions.sql).
+    return json({ suggestions: [] }, 200, cors);
+  }
+}
+
+async function deleteSuggestion(id, env, cors) {
+  await env.DB.prepare("DELETE FROM suggestions WHERE id = ?1").bind(id).run();
+  return json({ ok: true }, 200, cors);
+}
 
 function toClient(row) {
   return {

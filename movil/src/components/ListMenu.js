@@ -1,6 +1,7 @@
 // Opciones de un listado propio: renombrar, fecha, duplicar, enviar al grupo, compartir y borrar.
 import { Share } from "react-native";
 import { router } from "expo-router";
+import { isMine } from "../lib/mine";
 import { deleteList, duplicateList, formatListDate, getList, listShift, renameList, setListDate } from "../lib/lists";
 import { groupsStore, isAdminOf, sendPersonalListToGroup } from "../lib/groups";
 import { hymnByNumber, PUBLIC_URL, SHARED_API } from "../lib/catalog";
@@ -45,7 +46,7 @@ export function listAsText(list) {
     if (!hymn) return `${i + 1}. #${n}`;
     const key = isSinger() ? "" : ` (${transposeKey(hymn.originalKey, listShift(list, n), hymn.preferFlats)})`;
     const note = list.notes?.[n] ? ` — ${list.notes[n]}` : "";
-    return `${i + 1}. ${hymn.number} ${hymn.title}${key}${note}`;
+    return `${i + 1}. ${hymn.mine ? "" : `${hymn.number} `}${hymn.title}${key}${note}`;
   });
   const date = list.date ? ` · ${formatListDate(list.date)}` : "";
   return `${list.name}${date}\n\n${lines.join("\n")}`;
@@ -73,7 +74,8 @@ function sharePayload(list) {
   const payload = {
     v: 1,
     n: String(list.name || "Listado").slice(0, 80),
-    h: list.hymns,
+    // "Mis alabanzas" no van en el enlace: quien lo abra no las tiene.
+    h: list.hymns.filter((n) => !isMine(n)),
     ...(list.date ? { d: list.date } : {}),
     ...(Object.keys(keys).length ? { k: keys } : {}),
     ...(Object.keys(notes).length ? { o: notes } : {})

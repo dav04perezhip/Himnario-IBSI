@@ -15,7 +15,7 @@ export function HymnRow({ hymn, subtitle, keyLabel, onPress, onLongPress, right,
         dim && styles.dim
       ]}
     >
-      <Text style={[styles.number, { color: t.primaryText }]}>{hymn.number}</Text>
+      <Text style={[styles.number, { color: hymn.mine ? t.accent : t.primaryText }]}>{hymn.mine ? "★" : hymn.number}</Text>
       <View style={styles.text}>
         <Text style={[styles.title, { color: t.text }]} numberOfLines={2}>{hymn.title}</Text>
         {subtitle ? <Text style={[styles.sub, { color: t.muted }]} numberOfLines={1}>{subtitle}</Text> : null}

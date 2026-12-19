@@ -35,7 +35,7 @@ export default function ListScreen() {
   const rowMenu = (n, index) => {
     const hymn = hymnByNumber(n);
     showSheet({
-      title: hymn ? `${hymn.number}. ${hymn.title}` : `#${n}`,
+      title: hymn ? (hymn.mine ? `★ ${hymn.title}` : `${hymn.number}. ${hymn.title}`) : `#${n}`,
       options: [
         index > 0 ? { label: "↑ Subir", onPress: () => moveInList(list.id, index, -1) } : null,
         index < list.hymns.length - 1 ? { label: "↓ Bajar", onPress: () => moveInList(list.id, index, 1) } : null,

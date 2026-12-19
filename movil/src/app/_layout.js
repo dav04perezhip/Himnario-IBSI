@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { applyThemeChoice, useTheme } from "../lib/theme";
 import { loadSettings, settingsStore } from "../lib/settings";
 import { loadLists } from "../lib/lists";
+import { loadMine } from "../lib/mine";
 import { connectAllGroups, loadGroups, reconnectGroupsIfNeeded } from "../lib/groups";
 import { refreshShared, startCatalog } from "../lib/catalog";
 import { loadAdmin } from "../lib/admin";
@@ -23,7 +24,7 @@ export default function RootLayout() {
     (async () => {
       await loadSettings();
       applyThemeChoice(settingsStore.get().theme);
-      await Promise.all([loadLists(), loadGroups(), loadAdmin()]);
+      await Promise.all([loadLists(), loadGroups(), loadAdmin(), loadMine()]);
       setReady(true);
       startCatalog();
       connectAllGroups();
