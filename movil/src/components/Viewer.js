@@ -223,16 +223,35 @@ export function Viewer({ hymn, shift, onShift, nav, note, singer, director, foll
 
       {nav ? (
         <View style={[styles.navBar, { paddingBottom: 8 + insets.bottom }]}>
-          <Pressable style={[styles.navButton, !nav.prev && styles.toolDisabled]} disabled={!nav.prev} onPress={() => nav.onGo(nav.prev)}>
-            <Text style={styles.navArrow}>‹</Text>
-          </Pressable>
-          <View style={styles.navMiddle}>
-            <Text style={styles.navCount}>{nav.index + 1} de {nav.total}</Text>
-            <Text style={styles.navName} numberOfLines={1}>{nav.name}</Text>
+          <Text style={styles.navInfo} numberOfLines={1}>
+            <Text style={styles.navCount}>{nav.index + 1} de {nav.total}</Text> · {nav.name}
+          </Text>
+          <View style={styles.navRow}>
+            <Pressable
+              style={({ pressed }) => [styles.navButton, !nav.prev && styles.toolDisabled, pressed && styles.pressed]}
+              disabled={!nav.prev}
+              onPress={() => nav.onGo(nav.prev)}
+              accessibilityLabel={nav.prev ? `Anterior: ${nav.prevName}` : "No hay anterior"}
+            >
+              <Text style={styles.navArrow}>‹</Text>
+              <View style={styles.navCopy}>
+                <Text style={styles.navLabel}>Anterior</Text>
+                <Text style={styles.navTitle} numberOfLines={1}>{nav.prev ? nav.prevName : "—"}</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.navButton, styles.navButtonNext, !nav.next && styles.toolDisabled, pressed && styles.pressed]}
+              disabled={!nav.next}
+              onPress={() => nav.onGo(nav.next)}
+              accessibilityLabel={nav.next ? `Siguiente: ${nav.nextName}` : "No hay siguiente"}
+            >
+              <View style={[styles.navCopy, { alignItems: "flex-end" }]}>
+                <Text style={styles.navLabel}>Siguiente</Text>
+                <Text style={[styles.navTitle, { textAlign: "right" }]} numberOfLines={1}>{nav.next ? nav.nextName : "—"}</Text>
+              </View>
+              <Text style={styles.navArrow}>›</Text>
+            </Pressable>
           </View>
-          <Pressable style={[styles.navButton, !nav.next && styles.toolDisabled]} disabled={!nav.next} onPress={() => nav.onGo(nav.next)}>
-            <Text style={styles.navArrow}>›</Text>
-          </Pressable>
         </View>
       ) : null}
 
@@ -400,19 +419,24 @@ function makeStyles(t, scale) {
       left: 0,
       right: 0,
       bottom: 0,
-      flexDirection: "row",
-      alignItems: "center",
-      paddingTop: 8,
+      paddingTop: 6,
       paddingHorizontal: 10,
       backgroundColor: t.surface,
       borderTopColor: t.border,
       borderTopWidth: 1
     },
-    navButton: { width: 56, height: 48, borderRadius: 14, backgroundColor: t.surfaceSoft, alignItems: "center", justifyContent: "center" },
-    navArrow: { fontSize: 32, color: t.primaryText, fontWeight: "700", marginTop: -4 },
-    navMiddle: { flex: 1, alignItems: "center", paddingHorizontal: 8 },
-    navCount: { fontSize: 14, fontWeight: "800", color: t.text },
-    navName: { fontSize: 12, color: t.muted },
+    navInfo: { fontSize: 12, color: t.muted, textAlign: "center", marginBottom: 6 },
+    navCount: { fontWeight: "800", color: t.text },
+    navRow: { flexDirection: "row", gap: 8 },
+    navButton: {
+      flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minHeight: 50,
+      paddingHorizontal: 10, borderRadius: 14, backgroundColor: t.surfaceSoft
+    },
+    navButtonNext: { justifyContent: "flex-end" },
+    navArrow: { fontSize: 28, color: t.primaryText, fontWeight: "700", marginTop: -4 },
+    navCopy: { flex: 1, minWidth: 0 },
+    navLabel: { fontSize: 11, color: t.muted, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.4 },
+    navTitle: { fontSize: 14, color: t.text, fontWeight: "800" },
     banner: {
       position: "absolute",
       left: 20,

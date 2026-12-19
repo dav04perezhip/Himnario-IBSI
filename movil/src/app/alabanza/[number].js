@@ -24,13 +24,14 @@ import {
   useLive
 } from "../../lib/groups";
 import { useTheme } from "../../lib/theme";
+import { browseStore } from "../../lib/browse";
 
 export default function HymnScreen() {
   const params = useLocalSearchParams();
   const number = Number(params.number);
   const ctx = params.ctx || "catalog";
   const theme = useTheme();
-  useCatalog();
+  const catalog = useCatalog();
   const hymn = hymnByNumber(number);
   const singer = useSettings((s) => s.role === "cantante");
   const admin = useIsAdmin();
@@ -81,14 +82,22 @@ export default function HymnScreen() {
     );
   }
 
-  const index = list ? list.hymns.indexOf(number) : -1;
-  const nav = list && index >= 0
+  // Anterior / siguiente: dentro del listado, o dentro de lo que se estaba viendo en Alabanzas
+  // (con su filtro o búsqueda). Si se llegó de otro lado (Inicio), todas las alabanzas en orden.
+  const browse = browseStore.get();
+  const fromBrowse = ctx === "catalog" && browse.numbers.includes(number);
+  const sequence = list ? list.hymns : fromBrowse ? browse.numbers : catalog.hymns.map((h) => h.number);
+  const index = sequence.indexOf(number);
+  const nameOf = (n) => (n ? hymnByNumber(n)?.title || "" : "");
+  const nav = index >= 0 && (!list || list.hymns.length)
     ? {
-        name: list.name,
+        name: list ? list.name : fromBrowse ? browse.label : "Todas las alabanzas",
         index,
-        total: list.hymns.length,
-        prev: list.hymns[index - 1],
-        next: list.hymns[index + 1],
+        total: sequence.length,
+        prev: sequence[index - 1],
+        next: sequence[index + 1],
+        prevName: nameOf(sequence[index - 1]),
+        nextName: nameOf(sequence[index + 1]),
         onGo: (n) => router.setParams({ number: String(n) })
       }
     : null;
@@ -99,7 +108,7 @@ export default function HymnScreen() {
     <>
       <Stack.Screen
         options={{
-          title: directing ? "🔴 Dirigiendo" : `Alabanza ${hymn.number}`,
+          title: directing ? "🔴 Dirigiendo" : `${hymn.number}. ${hymn.title}`,
           headerRight: () => (
             <View style={styles.headerButtons}>
               {HYMN_EDITING && admin && !directing && !singer ? (

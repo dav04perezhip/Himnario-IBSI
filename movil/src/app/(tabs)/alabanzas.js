@@ -7,6 +7,7 @@ import { transposeKey } from "../../lib/chords";
 import { useSettings } from "../../lib/settings";
 import { useTheme } from "../../lib/theme";
 import { HymnRow } from "../../components/HymnRow";
+import { setBrowse } from "../../lib/browse";
 import { HYMN_EDITING } from "../../lib/features";
 import { openAddToList } from "../../components/AddToList";
 
@@ -101,7 +102,15 @@ export default function CatalogScreen() {
             hymn={item}
             subtitle={snippets.get(item.number) ? `“${snippets.get(item.number)}”` : item.artist}
             keyLabel={singer ? null : transposeKey(item.originalKey, Number(transpose[item.number]) || 0, item.preferFlats)}
-            onPress={() => router.push(`/alabanza/${item.number}`)}
+            onPress={() => {
+              // Se recuerda el filtro o la búsqueda para poder pasar a la anterior/siguiente.
+              const chip = chips.find((c) => c.id === category);
+              const label = query.trim()
+                ? `Búsqueda “${query.trim()}”`
+                : category ? chip?.name || "Alabanzas" : "Todas las alabanzas";
+              setBrowse(label, results.map((h) => h.number));
+              router.push(`/alabanza/${item.number}?ctx=catalog`);
+            }}
             onLongPress={() => openAddToList(item)}
           />
         )}
