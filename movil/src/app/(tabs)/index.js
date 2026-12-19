@@ -1,125 +1,181 @@
-// Alabanzas: todas, con búsqueda por número, título o letra, y filtro por categoría.
-import { useMemo, useState } from "react";
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { Tabs, router } from "expo-router";
-import { searchHymns, useCatalog } from "../../lib/catalog";
-import { transposeKey } from "../../lib/chords";
+// Inicio: lo que se usa hoy, a la mano. Saludo, buscador, quién está dirigiendo,
+// el próximo listado, accesos rápidos y las alabanzas abiertas hace poco.
+import { useMemo } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { hymnByNumber, useCatalog } from "../../lib/catalog";
+import { formatListDate, splitLists, useLists } from "../../lib/lists";
+import { followLive, useGroups, useLive } from "../../lib/groups";
 import { useSettings } from "../../lib/settings";
 import { useTheme } from "../../lib/theme";
-import { HymnRow } from "../../components/HymnRow";
-import { HYMN_EDITING } from "../../lib/features";
-import { openAddToList } from "../../components/AddToList";
+import { Button, Card } from "../../components/ui";
+import { newListWith } from "../../components/AddToList";
+import { shareList } from "../../components/ListMenu";
+import { openJoinSheet } from "../../components/GroupSheets";
 
-export default function CatalogScreen() {
-  const theme = useTheme();
-  const { hymns, categories } = useCatalog();
-  const transpose = useSettings((s) => s.transpose);
-  const singer = useSettings((s) => s.role === "cantante");
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
-  const styles = useMemo(() => makeStyles(theme), [theme]);
+const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
-  // Originales = las del himnario; Nuevas = las que publicaron los administradores.
-  const hasNew = hymns.some((h) => h.shared);
-  const chips = [
-    { id: "", name: "Todas" },
-    ...(hasNew ? [{ id: "__orig", name: "Originales" }, { id: "__new", name: "Nuevas" }] : []),
-    ...categories
+function greeting(now) {
+  const h = now.getHours();
+  return h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
+}
+
+const newListSheet = () => newListWith(null);
+
+export default function HomeScreen() {
+  const t = useTheme();
+  const styles = useMemo(() => makeStyles(t), [t]);
+  useCatalog();
+  const lists = useLists();
+  const groups = useGroups();
+  const live = useLive();
+  const myName = useSettings((s) => s.myName);
+  const recent = useSettings((s) => s.recent || []);
+
+  const now = new Date();
+  const today = `${DAYS[now.getDay()]} ${now.getDate()} de ${MONTHS[now.getMonth()]}`;
+  const next = splitLists(lists).upcoming[0] || null;
+  const nextHymns = next ? next.hymns.map((n) => hymnByNumber(n)).filter(Boolean) : [];
+  const recentHymns = recent.map((n) => hymnByNumber(n)).filter(Boolean).slice(0, 6);
+
+  // Alguien de mis grupos está dirigiendo ahora (y no soy yo).
+  const liveGroup = groups.find((g) => g.live && g.live.directorId !== g.me?.id) || null;
+  const director = liveGroup ? liveGroup.members?.find((m) => m.id === liveGroup.live.directorId) : null;
+  const following = Boolean(liveGroup && live?.group === liveGroup.code && live.role === "follower");
+
+  const shortcuts = [
+    { icon: "musical-notes", label: "Alabanzas", onPress: () => router.navigate("/alabanzas") },
+    { icon: "list", label: "Listados", onPress: () => router.navigate("/listados") },
+    { icon: "people", label: "Grupos", onPress: () => router.navigate("/grupos") },
+    { icon: "add", label: "Nuevo listado", onPress: newListSheet }
   ];
 
-  const { results, snippets } = useMemo(() => {
-    let base = hymns;
-    if (category === "__orig") base = hymns.filter((h) => !h.shared);
-    else if (category === "__new") base = hymns.filter((h) => h.shared);
-    else {
-      const active = categories.find((c) => c.id === category);
-      if (active) base = hymns.filter((h) => active.numbers.has(h.number));
-    }
-    return searchHymns(base, query);
-  }, [hymns, categories, category, query]);
-
   return (
-    <View style={styles.screen}>
-      <Tabs.Screen
-        options={{
-          headerRight: singer || !HYMN_EDITING
-            ? undefined
-            : () => (
-                <Pressable hitSlop={8} onPress={() => router.push("/editar")} style={styles.headerAdd} accessibilityLabel="Agregar una alabanza">
-                  <Text style={styles.headerAddText}>＋ Agregar</Text>
-                </Pressable>
-              )
-        }}
-      />
-      <View style={styles.searchBox}>
-        <TextInput
-          style={styles.search}
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Buscar por número, título o letra"
-          placeholderTextColor={theme.muted}
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-          returnKeyType="search"
-        />
+    <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content}>
+      <Text style={styles.date}>{today}</Text>
+      <Text style={styles.hello}>{greeting(now)}{myName ? `, ${myName.split(" ")[0]}` : ""}</Text>
+
+      <Pressable
+        onPress={() => router.navigate({ pathname: "/alabanzas", params: { buscar: "1" } })}
+        style={({ pressed }) => [styles.search, pressed && { opacity: 0.7 }]}
+        accessibilityRole="search"
+      >
+        <Ionicons name="search" size={18} color={t.muted} />
+        <Text style={styles.searchText}>Buscar por número, título o letra</Text>
+      </Pressable>
+
+      {liveGroup ? (
+        <Pressable
+          onPress={() => {
+            if (!following) followLive(liveGroup.code);
+            router.push("/en-vivo");
+          }}
+          style={({ pressed }) => [styles.live, pressed && { opacity: 0.8 }]}
+        >
+          <Ionicons name="radio" size={22} color="#fff" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.liveTitle}>{director?.name || "Alguien"} está dirigiendo</Text>
+            <Text style={styles.liveText}>{liveGroup.name} · en vivo</Text>
+          </View>
+          <Text style={styles.liveAction}>{following ? "Ver" : "Seguir"}</Text>
+        </Pressable>
+      ) : null}
+
+      <Text style={styles.section}>{next ? "Tu próximo listado" : "Empieza aquí"}</Text>
+      {next ? (
+        <Card onPress={() => router.push(`/listado/${next.id}`)}>
+          <View style={styles.rowBetween}>
+            <Text style={styles.listName} numberOfLines={1}>{next.name}</Text>
+            {next.date ? <Text style={styles.small}>{formatListDate(next.date)}</Text> : null}
+          </View>
+          <Text style={styles.listPreview} numberOfLines={2}>
+            {nextHymns.length
+              ? nextHymns.slice(0, 3).map((h, i) => `${i + 1}. ${h.title}`).join(" · ") + (nextHymns.length > 3 ? ` · +${nextHymns.length - 3}` : "")
+              : "Todavía no tiene alabanzas."}
+          </Text>
+          <View style={styles.actions}>
+            {nextHymns.length ? (
+              <>
+                <Button label="▶ Empezar" style={{ flex: 1 }} onPress={() => router.push(`/alabanza/${nextHymns[0].number}?ctx=list&listId=${next.id}`)} />
+                <Button label="Compartir" kind="soft" style={{ flex: 1 }} onPress={() => shareList(next)} />
+              </>
+            ) : (
+              <Button label="＋ Agregar alabanzas" style={{ flex: 1 }} onPress={() => router.push(`/elegir?target=list&listId=${next.id}`)} />
+            )}
+          </View>
+        </Card>
+      ) : (
+        <Card>
+          <Text style={styles.listName}>Arma el listado del próximo culto</Text>
+          <Text style={styles.listPreview}>Elige las alabanzas, su tono y compártelo por WhatsApp o con tu grupo.</Text>
+          <View style={styles.actions}>
+            <Button label="Crear listado" style={{ flex: 1 }} onPress={newListSheet} />
+            {!groups.length ? <Button label="Unirme a un grupo" kind="soft" style={{ flex: 1 }} onPress={() => openJoinSheet()} /> : null}
+          </View>
+        </Card>
+      )}
+
+      <View style={styles.grid}>
+        {shortcuts.map((s) => (
+          <Pressable key={s.label} onPress={s.onPress} style={({ pressed }) => [styles.tile, pressed && { opacity: 0.6 }]}>
+            <View style={styles.tileIcon}>
+              <Ionicons name={s.icon} size={22} color={t.primaryText} />
+            </View>
+            <Text style={styles.tileText} numberOfLines={1}>{s.label}</Text>
+          </Pressable>
+        ))}
       </View>
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} keyboardShouldPersistTaps="handled">
-          {chips.map((c) => (
-            <Pressable key={c.id || "all"} onPress={() => setCategory(c.id)} style={[styles.chip, category === c.id && styles.chipActive]}>
-              <Text style={[styles.chipText, category === c.id && styles.chipTextActive]}>{c.name}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-      <Text style={styles.count}>
-        {query.trim() || category ? `${results.length} de ${hymns.length}` : `${hymns.length} alabanzas`}
-      </Text>
-      <FlatList
-        data={results}
-        keyExtractor={(hymn) => String(hymn.number)}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={styles.list}
-        initialNumToRender={20}
-        ListEmptyComponent={<Text style={styles.empty}>No se encontró ninguna alabanza.</Text>}
-        renderItem={({ item }) => (
-          <HymnRow
-            hymn={item}
-            subtitle={snippets.get(item.number) ? `“${snippets.get(item.number)}”` : item.artist}
-            keyLabel={singer ? null : transposeKey(item.originalKey, Number(transpose[item.number]) || 0, item.preferFlats)}
-            onPress={() => router.push(`/alabanza/${item.number}`)}
-            onLongPress={() => openAddToList(item)}
-          />
-        )}
-      />
-    </View>
+
+      {recentHymns.length ? (
+        <>
+          <Text style={styles.section}>Abiertas hace poco</Text>
+          <View style={styles.chips}>
+            {recentHymns.map((h) => (
+              <Pressable key={h.number} onPress={() => router.push(`/alabanza/${h.number}`)} style={({ pressed }) => [styles.chip, pressed && { opacity: 0.6 }]}>
+                <Text style={styles.chipText} numberOfLines={1}>
+                  <Text style={styles.chipNumber}>{h.number}</Text> · {h.title}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      ) : null}
+    </ScrollView>
   );
 }
 
 function makeStyles(t) {
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: t.background },
-    searchBox: { paddingHorizontal: 14, paddingTop: 12 },
+    content: { padding: 16, paddingBottom: 120 },
+    date: { color: t.muted, fontSize: 14 },
+    hello: { color: t.text, fontSize: 26, fontWeight: "800", marginTop: 2, marginBottom: 14 },
     search: {
-      backgroundColor: t.surface,
-      borderColor: t.border,
-      borderWidth: 1,
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 11,
-      fontSize: 16,
-      color: t.text
+      flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: t.surface, borderColor: t.border,
+      borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12
     },
-    chips: { paddingHorizontal: 14, paddingTop: 10, gap: 8 },
-    headerAdd: { marginRight: 12, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.16)" },
-    headerAddText: { color: t.onPrimary, fontSize: 15, fontWeight: "800" },
-    chip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
-    chipActive: { backgroundColor: t.primary, borderColor: t.primary },
-    chipText: { color: t.text, fontWeight: "600", fontSize: 14 },
-    chipTextActive: { color: t.onPrimary },
-    count: { color: t.muted, fontSize: 13, marginTop: 8, marginLeft: 18 },
-    list: { paddingHorizontal: 14, paddingBottom: 120 },
-    empty: { textAlign: "center", color: t.muted, marginTop: 40, fontSize: 15 }
+    searchText: { color: t.muted, fontSize: 15 },
+    live: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: t.live, borderRadius: 14, padding: 14, marginTop: 14 },
+    liveTitle: { color: "#fff", fontSize: 16, fontWeight: "800" },
+    liveText: { color: "rgba(255,255,255,0.85)", fontSize: 13, marginTop: 1 },
+    liveAction: { color: "#fff", fontSize: 15, fontWeight: "800" },
+    section: { color: t.muted, fontSize: 13, fontWeight: "800", textTransform: "uppercase", letterSpacing: 0.6, marginTop: 22, marginBottom: 8 },
+    rowBetween: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 10 },
+    listName: { color: t.text, fontSize: 17, fontWeight: "800", flexShrink: 1 },
+    small: { color: t.muted, fontSize: 13 },
+    listPreview: { color: t.muted, fontSize: 14, marginTop: 4, lineHeight: 20 },
+    actions: { flexDirection: "row", gap: 10, marginTop: 12 },
+    grid: { flexDirection: "row", gap: 10, marginTop: 18 },
+    tile: { flex: 1, alignItems: "center" },
+    tileIcon: {
+      width: "100%", alignItems: "center", paddingVertical: 14, borderRadius: 14,
+      backgroundColor: t.surfaceSoft, marginBottom: 6
+    },
+    tileText: { color: t.text, fontSize: 12, fontWeight: "700" },
+    chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    chip: { backgroundColor: t.surface, borderColor: t.border, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, maxWidth: "100%" },
+    chipText: { color: t.text, fontSize: 14 },
+    chipNumber: { color: t.primaryText, fontWeight: "800" }
   });
 }

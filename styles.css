@@ -4010,3 +4010,45 @@ body.singer-mode .chord-sheet .cs-line {
 .sheet-message { margin: 0 0 10px; color: var(--text); line-height: 1.45; font-size: 0.95rem; }
 ul.sheet-message { padding-left: 1.2em; }
 ul.sheet-message li { margin: 3px 0; }
+
+/* ==========================================================================
+   v3.27: Inicio
+   ========================================================================== */
+.tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#homeView { max-width: 640px; margin: 0 auto; }
+.home-date { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.92rem; }
+.home-hello { margin: 0.1rem 0 0.9rem; font-size: 1.65rem; }
+.home-search {
+  display: flex; align-items: center; gap: 0.6rem; width: 100%; text-align: left;
+  padding: 0.8rem 1rem; border-radius: 14px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--muted); font-size: 0.98rem;
+}
+.home-search .search-icon { position: static; width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; flex: 0 0 auto; transform: none; }
+.home-live {
+  display: flex; align-items: center; gap: 0.75rem; width: 100%; margin-top: 0.9rem; text-align: left;
+  padding: 0.85rem 1rem; border-radius: 14px; border: 0; background: var(--live); color: #fff;
+}
+.home-live-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: #fff; flex: 0 0 auto; animation: home-pulse 1.4s ease-in-out infinite; }
+@keyframes home-pulse { 50% { opacity: 0.35; } }
+.home-live-copy { flex: 1; display: flex; flex-direction: column; }
+.home-live-copy small { opacity: 0.85; }
+.home-live-action { font-weight: 800; }
+.home-section { margin: 1.4rem 0 0.5rem; color: var(--muted); font-size: 0.8rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.home-card { padding: 1rem; border-radius: 16px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; }
+.home-card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+.home-card-top strong { font-size: 1.08rem; }
+.home-card-top small { color: var(--muted); white-space: nowrap; }
+.home-card p { margin: 0.3rem 0 0; color: var(--muted); line-height: 1.45; }
+.home-actions { display: flex; gap: 0.6rem; margin-top: 0.8rem; }
+.home-actions button { flex: 1; }
+.home-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.6rem; margin-top: 1.2rem; }
+.home-tile { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; padding: 0; border: 0; background: none; color: var(--text); font-size: 0.78rem; font-weight: 700; }
+.home-tile span { display: flex; justify-content: center; width: 100%; padding: 0.85rem 0; border-radius: 14px; background: var(--surface-soft, rgba(18, 63, 70, 0.08)); color: var(--primary-text); }
+.home-tile svg { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.home-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.home-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0.45rem 0.8rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 0.9rem; }
+.home-chip b { color: var(--primary-text); }
+@media (max-width: 720px) {
+  .tab { font-size: 0.68rem; }
+  .tab svg { padding: 0.2rem 0.4rem; width: 2.2rem; }
+}

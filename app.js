@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.26";
+const APP_VERSION = "3.27";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -84,6 +84,13 @@ const elements = {
   searchInput: document.querySelector("#searchInput"),
   emptySearch: document.querySelector("#emptySearch"),
   tabs: [...document.querySelectorAll(".tab")],
+  homeView: document.querySelector("#homeView"),
+  homeDate: document.querySelector("#homeDate"),
+  homeTitle: document.querySelector("#homeTitle"),
+  homeSearch: document.querySelector("#homeSearch"),
+  homeLive: document.querySelector("#homeLive"),
+  homeNext: document.querySelector("#homeNext"),
+  homeRecent: document.querySelector("#homeRecent"),
   catalogView: document.querySelector("#catalogView"),
   setlistView: document.querySelector("#setlistView"),
   noListsState: document.querySelector("#noListsState"),
@@ -1402,6 +1409,7 @@ function updateGroupsTabBadge() {
 function renderGroups() {
   scheduleNavSync();
   updateGroupsTabBadge();
+  if (elements.homeView.classList.contains("active")) renderHome();
   if (dragState) {
     pendingGroupRender = true;
     return;
@@ -2833,7 +2841,7 @@ function goBackOneLevel() {
     }
   }
   if (elements.setlistView.classList.contains("active") && listDetailOpen) return closeListDetail();
-  if (!elements.catalogView.classList.contains("active")) return switchView("catalog");
+  if (!elements.homeView.classList.contains("active")) return switchView("home");
   return undefined;
 }
 
@@ -3116,6 +3124,7 @@ async function init() {
     cleanSavedListsAgainstCatalog();
     renderCatalog(hymns);
     renderListManager();
+    renderHome();
 
     // El modo director ahora vive solo en los grupos (se limpia lo que quedó de la versión anterior).
     try { localStorage.removeItem(STORAGE_KEYS.live); } catch { /* nada */ }
@@ -3219,6 +3228,11 @@ function wireEvents() {
 
   elements.tabs.forEach((tab) => {
     tab.addEventListener("click", () => switchView(tab.dataset.view));
+  });
+  elements.homeView.addEventListener("click", onHomeClick);
+  elements.homeSearch.addEventListener("click", () => {
+    switchView("catalog");
+    elements.searchInput.focus();
   });
 
   elements.createListButton.addEventListener("click", createNewList);
@@ -3830,6 +3844,7 @@ function openViewer(number, context = { source: "catalog", listId: null }) {
   scheduleNavSync();
   const hymn = hymns.find((item) => item.number === number);
   if (!hymn) return;
+  rememberOpened(number);
 
   let resolvedContext = { source: "catalog", listId: null };
 
@@ -5641,11 +5656,125 @@ function uniqueImportedListName(baseName) {
   return `${sharedName} ${number}`;
 }
 
+// ---------- Inicio (v3.27) ----------
+// Lo que se usa hoy, a la mano: saludo, buscador, quién está dirigiendo, el próximo listado,
+// accesos rápidos y las alabanzas abiertas hace poco.
+
+const RECENT_KEY = "ibsi-recent-v1";
+
+function recentHymns() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(saved) ? saved.filter(Number.isInteger) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberOpened(number) {
+  const recent = recentHymns();
+  if (recent[0] === number) return;
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify([number, ...recent.filter((n) => n !== number)].slice(0, 8)));
+  } catch { /* sin espacio */ }
+}
+
+function homeGreeting(now) {
+  const h = now.getHours();
+  return h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
+}
+
+function renderHome() {
+  const now = new Date();
+  elements.homeDate.textContent = `${WEEKDAYS[now.getDay()]} ${now.getDate()} de ${MONTHS_LONG[now.getMonth()]}`;
+  const name = savedMyName().trim().split(" ")[0];
+  elements.homeTitle.textContent = `${homeGreeting(now)}${name ? `, ${name}` : ""}`;
+
+  // Alguien de mis grupos está dirigiendo (y no soy yo).
+  const liveGroup = groupsState.find((g) => g.live && g.live.directorId !== g.me?.id);
+  if (liveGroup) {
+    const director = (liveGroup.members || []).find((m) => m.id === liveGroup.live.directorId);
+    const following = liveSession?.kind === "group" && liveSession.group === liveGroup.code && !groupUnfollowed[liveGroup.code];
+    elements.homeLive.innerHTML = `
+      <button type="button" class="home-live" data-home-live="${escapeHtml(liveGroup.code)}">
+        <span class="home-live-dot" aria-hidden="true"></span>
+        <span class="home-live-copy"><strong>${escapeHtml(director?.name || "Alguien")} está dirigiendo</strong><small>${escapeHtml(liveGroup.name)} · en vivo</small></span>
+        <span class="home-live-action">${following ? "Ver" : "Seguir"}</span>
+      </button>`;
+  } else {
+    elements.homeLive.innerHTML = "";
+  }
+
+  const next = sortedListsForDisplay().find((list) => !isPastList(list));
+  if (next) {
+    const items = next.hymns.map((n) => hymns.find((h) => h.number === n)).filter(Boolean);
+    const preview = items.length
+      ? items.slice(0, 3).map((h, i) => `${i + 1}. ${h.title}`).join(" · ") + (items.length > 3 ? ` · +${items.length - 3}` : "")
+      : "Todavía no tiene alabanzas.";
+    elements.homeNext.innerHTML = `
+      <p class="home-section">Tu próximo listado</p>
+      <div class="home-card" data-home-open="${escapeHtml(next.id)}">
+        <div class="home-card-top"><strong>${escapeHtml(displayListName(next))}</strong><small>${escapeHtml(formatListWhen(next))}</small></div>
+        <p>${escapeHtml(preview)}</p>
+        <div class="home-actions">
+          ${items.length
+            ? `<button type="button" class="primary" data-home-play="${escapeHtml(next.id)}">▶ Empezar</button>
+               <button type="button" class="secondary" data-home-share="${escapeHtml(next.id)}">Compartir</button>`
+            : `<button type="button" class="primary" data-home-open="${escapeHtml(next.id)}">+ Agregar alabanzas</button>`}
+        </div>
+      </div>`;
+  } else {
+    elements.homeNext.innerHTML = `
+      <p class="home-section">Empieza aquí</p>
+      <div class="home-card">
+        <div class="home-card-top"><strong>Arma el listado del próximo culto</strong></div>
+        <p>Elige las alabanzas, su tono y compártelo por WhatsApp o con tu grupo.</p>
+        <div class="home-actions">
+          <button type="button" class="primary" data-home="new-list">Crear listado</button>
+          ${groupsState.length ? "" : `<button type="button" class="secondary" data-home="groups">Unirme a un grupo</button>`}
+        </div>
+      </div>`;
+  }
+
+  const recent = recentHymns().map((n) => hymns.find((h) => h.number === n)).filter(Boolean).slice(0, 6);
+  elements.homeRecent.innerHTML = recent.length
+    ? `<p class="home-section">Abiertas hace poco</p>
+       <div class="home-chips">${recent.map((h) => `<button type="button" class="home-chip" data-home-hymn="${h.number}"><b>${h.number}</b> · ${escapeHtml(h.title)}</button>`).join("")}</div>`
+    : "";
+}
+
+function onHomeClick(event) {
+  const target = event.target.closest("button, [data-home-open]");
+  if (!target || !elements.homeView.contains(target)) return;
+  const { home, homeLive, homeOpen, homePlay, homeShare, homeHymn } = target.dataset;
+  if (home === "new-list") return createNewList();
+  if (home) return switchView(home);
+  if (homeHymn) return openViewer(Number(homeHymn));
+  if (homeLive) {
+    if (groupUnfollowed[homeLive]) followGroupAgain(homeLive);
+    groupScreen = { code: homeLive, listId: null, tab: "lists" };
+    return switchView("groups");
+  }
+  const listId = homePlay || homeShare || homeOpen;
+  if (!listId) return;
+  activeListId = listId;
+  persistLists();
+  if (homePlay) return playActiveList();
+  if (homeShare) {
+    switchView("setlist");
+    openListDetail(listId);
+    return shareActiveList();
+  }
+  switchView("setlist");
+  openListDetail(listId);
+}
+
 function switchView(view) {
   scheduleNavSync();
-  const views = { catalog: elements.catalogView, setlist: elements.setlistView, groups: elements.groupsView, settings: elements.settingsView };
+  const views = { home: elements.homeView, catalog: elements.catalogView, setlist: elements.setlistView, groups: elements.groupsView, settings: elements.settingsView };
   if (view === "groups") renderGroups();
-  if (!views[view]) view = "catalog";
+  if (!views[view]) view = "home";
+  if (view === "home") renderHome();
   Object.entries(views).forEach(([name, element]) => element.classList.toggle("active", name === view));
   elements.tabs.forEach((tab) => {
     const active = tab.dataset.view === view;
@@ -5818,6 +5947,7 @@ function nextListName() {
 
 const WEEKDAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
 const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
 function todayIso() {
   const now = new Date();

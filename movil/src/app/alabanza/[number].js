@@ -12,7 +12,7 @@ import { openAddToList } from "../../components/AddToList";
 import { showSheet } from "../../components/Sheet";
 import { hymnByNumber, useCatalog } from "../../lib/catalog";
 import { listShift, setListKey, useList } from "../../lib/lists";
-import { getTranspose, setTranspose, useSettings } from "../../lib/settings";
+import { getTranspose, rememberOpened, setTranspose, useSettings } from "../../lib/settings";
 import {
   groupViewerList,
   isAdminOf,
@@ -48,6 +48,11 @@ export default function HymnScreen() {
     else if (ctx === "group" && group) setGroupListKey(group.code, params.listId, number, next);
     else setTranspose(number, next);
   };
+
+  // Para "Abiertas hace poco" en Inicio.
+  useEffect(() => {
+    if (hymn) rememberOpened(number);
+  }, [hymn, number]);
 
   // Mientras dirige: lo que tiene abierto se manda a todos.
   const listKey = list ? JSON.stringify(list) : "";

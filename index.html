@@ -29,10 +29,10 @@
   <meta name="twitter:title" content="Himnario IBSI">
   <meta name="twitter:description" content="Abre y guarda un listado compartido de alabanzas.">
 
-  <link rel="manifest" href="manifest.webmanifest?v=3.26">
+  <link rel="manifest" href="manifest.webmanifest?v=3.27">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="icon" href="assets/icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=3.26">
+  <link rel="stylesheet" href="styles.css?v=3.27">
   <script>
     // Tema elegido en Ajustes (se aplica antes de pintar para que no parpadee).
     try {
@@ -65,14 +65,33 @@
   </div>
 
   <nav class="tabs" aria-label="Secciones principales">
-    <button class="tab active" data-view="catalog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Alabanzas</span></button>
+    <button class="tab active" data-view="home" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg><span>Inicio</span></button>
+    <button class="tab" data-view="catalog" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg><span>Alabanzas</span></button>
     <button class="tab" data-view="setlist" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg><span>Listados</span><span id="setlistCount" class="badge">0</span></button>
     <button class="tab" data-view="groups" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2c3 .1 5.5 2 5.5 5"/></svg><span>Grupos</span><span id="groupsTabBadge" class="badge live-badge hidden" aria-label="En vivo">●</span></button>
     <button class="tab" data-view="settings" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Ajustes</span></button>
   </nav>
 
   <main>
-    <section id="catalogView" class="view active" aria-labelledby="catalogTitle">
+    <section id="homeView" class="view active" aria-labelledby="homeTitle">
+      <p id="homeDate" class="home-date"></p>
+      <h2 id="homeTitle" class="home-hello">Bienvenido</h2>
+      <button id="homeSearch" class="home-search" type="button">
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>Buscar por número, nombre o artista</span>
+      </button>
+      <div id="homeLive"></div>
+      <div id="homeNext"></div>
+      <div class="home-grid">
+        <button type="button" class="home-tile" data-home="catalog"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></span>Alabanzas</button>
+        <button type="button" class="home-tile" data-home="setlist"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg></span>Listados</button>
+        <button type="button" class="home-tile" data-home="groups"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2c3 .1 5.5 2 5.5 5"/></svg></span>Grupos</button>
+        <button type="button" class="home-tile" data-home="new-list"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>Nuevo listado</button>
+      </div>
+      <div id="homeRecent"></div>
+    </section>
+
+    <section id="catalogView" class="view" aria-labelledby="catalogTitle">
       <div class="section-heading">
         <div>
           <h2 id="catalogTitle">Alabanzas</h2>
@@ -475,8 +494,8 @@ Majestad, adora a su majestad"></textarea>
 
   <div id="toast" class="toast hidden" role="status"></div>
 
-  <script src="chordpro.js?v=3.26" defer></script>
-  <script src="tips.js?v=3.26" defer></script>
-  <script src="app.js?v=3.26" defer></script>
+  <script src="chordpro.js?v=3.27" defer></script>
+  <script src="tips.js?v=3.27" defer></script>
+  <script src="app.js?v=3.27" defer></script>
 </body>
 </html>

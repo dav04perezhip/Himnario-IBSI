@@ -17,7 +17,8 @@ export const settingsStore = createStore({
   role: "", // "musico" | "cantante"
   roleDay: "",
   myName: "",
-  secret: ""
+  secret: "",
+  recent: [] // últimas alabanzas abiertas (para Inicio)
 });
 
 function persist() {
@@ -50,6 +51,13 @@ export async function loadSettings() {
   }
   settingsStore.set(next);
   persist();
+}
+
+// Recuerda las últimas alabanzas abiertas (la más reciente primero).
+export function rememberOpened(number) {
+  const recent = settingsStore.get().recent || [];
+  if (recent[0] === number) return;
+  updateSettings({ recent: [number, ...recent.filter((n) => n !== number)].slice(0, 8) });
 }
 
 export function todayKey() {

@@ -11,13 +11,14 @@ function tabIcon(name) {
   return TabIcon;
 }
 const ICONS = {
-  index: tabIcon("musical-notes"),
+  index: tabIcon("home"),
+  alabanzas: tabIcon("musical-notes"),
   listados: tabIcon("list"),
   grupos: tabIcon("people"),
   ajustes: tabIcon("settings-sharp")
 };
 
-// Desde Listados, Grupos o Ajustes: deslizar desde el borde izquierdo regresa a Alabanzas,
+// Desde cualquier otra pestaña: deslizar desde el borde izquierdo regresa a Inicio,
 // como el gesto de "atrás" del teléfono.
 function EdgeBack() {
   const pan = usePanGesture({
@@ -52,7 +53,8 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: theme.background }
       }}
     >
-      <Tabs.Screen name="index" options={{ title: "Alabanzas", headerTitle: "Himnario IBSI", tabBarIcon: ICONS.index }} />
+      <Tabs.Screen name="index" options={{ title: "Inicio", headerTitle: "Himnario IBSI", tabBarIcon: ICONS.index }} />
+      <Tabs.Screen name="alabanzas" options={{ title: "Alabanzas", tabBarIcon: ICONS.alabanzas }} />
       <Tabs.Screen name="listados" options={{ title: "Listados", tabBarIcon: ICONS.listados }} />
       <Tabs.Screen name="grupos" options={{ title: "Grupos", tabBarIcon: ICONS.grupos }} />
       <Tabs.Screen name="ajustes" options={{ title: "Ajustes", tabBarIcon: ICONS.ajustes }} />
