@@ -2,7 +2,8 @@
 // que la versión web, así que iPhone, Android y la web están en los mismos grupos.
 //
 // No hay cuentas: cada teléfono tiene una clave secreta propia (Ajustes) y el servidor lo reconoce por ella.
-import { PUBLIC_URL, SHARED_API } from "./catalog";
+import { AppState } from "react-native";
+import { ensureHymns, PUBLIC_URL, SHARED_API } from "./catalog";
 import { createStore, readJson, useStore, writeJson } from "./store";
 import { isSinger, settingsStore, updateSettings } from "./settings";
 import { showToast } from "./toast";
@@ -55,9 +56,9 @@ function seedSeen(code, lists) {
   const state = seenStore.get();
   // Se guardan solo los que siguen existiendo, para que no crezca para siempre.
   const ids = state[code] ? state[code].filter((id) => lists.some((list) => list.id === id)) : lists.map((list) => list.id);
-  if (state[code] && ids.length === state[code].length) return;
+  if (state[code] && ids.length === state[code].length) return undefined;
   seenStore.set({ ...state, [code]: ids });
-  writeJson(SEEN_KEY, seenStore.get());
+  return writeJson(SEEN_KEY, seenStore.get());
 }
 
 export async function loadGroups() {
@@ -79,7 +80,7 @@ export async function loadGroups() {
 }
 
 function persist() {
-  writeJson(KEY, groupsStore.get().groups.map(({ code, name, me, members, lists }) => ({ code, name, me, members, lists })));
+  return writeJson(KEY, groupsStore.get().groups.map(({ code, name, me, members, lists }) => ({ code, name, me, members, lists })));
 }
 
 export function getGroup(code) {
@@ -132,12 +133,62 @@ export function groupItemShift(item) {
   return Number.isInteger(item?.k) ? item.k : 0;
 }
 
-// Un cantante maneja sus propios listados; los administradores, todos.
+// Cada quien maneja los listados que hizo; los administradores, todos.
 export function canManageGroupList(group, list) {
   return isAdminOf(group) || (list && list.by === group?.me?.id);
 }
 
+// "Listado hecho por Ana" (los que envía un cantante llevan el micrófono).
+export function listAuthor(list) {
+  return list?.byName ? `${list.singer ? "🎤 " : ""}Listado hecho por ${list.byName}` : "";
+}
+
+// ---------- Con la app cerrada ----------
+
+// Todos los listados nuevos (de otra persona y sin abrir) de mis grupos.
+export function allNewLists() {
+  const seen = seenStore.get();
+  return groupsStore.get().groups.flatMap((group) => newListsOf(group, seen).map((list) => ({ group, list })));
+}
+
+// Baja los listados de cada grupo y los guarda en el teléfono.
+export async function syncListsInBackground(secret) {
+  if (!groupsStore.get().groups.length) await loadGroups();
+  for (const { code } of groupsStore.get().groups) {
+    const data = await fetchGroupLists(code, secret);
+    const group = getGroup(code);
+    // Si mientras tanto se abrió la app, manda lo que llegó por la conexión del grupo.
+    // (No se mira el estado "online": con el teléfono dormido puede haberse quedado así sin estarlo.)
+    if (!data || !group?.me || AppState.currentState === "active") continue;
+    setGroup(code, { name: data.name, lists: data.lists });
+    await seedSeen(code, data.lists);
+    await persist();
+  }
+  await ensureHymns(groupsStore.get().groups.flatMap((group) => group.lists.flatMap((list) => list.items.map((item) => item.n))));
+}
+
+async function fetchGroupLists(code, secret) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${SHARED_API}/groups/${code}/lists`, {
+      headers: { Authorization: `Bearer ${secret}` },
+      signal: controller.signal
+    });
+    if (!response.ok) return null; // si ya no es del grupo, se le avisa al abrir la app
+    const data = await response.json();
+    return Array.isArray(data.lists) ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------- Conexión ----------
+
+const PING_MS = 25000;
+const PONG_WAIT_MS = 4000;
 
 export function connectAllGroups() {
   groupsStore.get().groups.forEach((group) => connectGroup(group.code));
@@ -165,6 +216,7 @@ export function connectGroup(code, { joinName = "" } = {}) {
     return;
   }
   conn.ws = ws;
+  conn.heard = Date.now();
   setStatus(code, "connecting");
 
   ws.onopen = () => {
@@ -172,12 +224,14 @@ export function connectGroup(code, { joinName = "" } = {}) {
     const { secret, role } = settingsStore.get();
     ws.send(JSON.stringify({ type: "auth", secret, name: conn.joinName || "", mode: role === "cantante" ? "cantante" : "musico" }));
     conn.pingTimer = setInterval(() => {
-      if (ws.readyState === 1) ws.send("ping");
-    }, 25000);
+      if (ws.readyState === 1) checkAlive(conn);
+    }, PING_MS);
   };
 
   ws.onmessage = (event) => {
-    if (conn.ws !== ws || event.data === "pong") return;
+    if (conn.ws !== ws) return;
+    conn.heard = Date.now();
+    if (event.data === "pong") return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     handleMessage(conn, message);
@@ -211,6 +265,18 @@ function scheduleReconnect(conn) {
   }, delay);
 }
 
+// A veces la conexión se muere sin avisar (el teléfono durmió o cambió de red) y dejarían de llegar
+// los listados: si el servidor no contesta el "ping", se conecta de nuevo.
+function checkAlive(conn) {
+  const ws = conn.ws;
+  const asked = Date.now();
+  ws.send("ping");
+  clearTimeout(conn.pongTimer);
+  conn.pongTimer = setTimeout(() => {
+    if (conn.ws === ws && !conn.closed && conn.heard < asked) connectGroup(conn.code);
+  }, PONG_WAIT_MS);
+}
+
 // Al volver a la app (estaba en segundo plano): reconectar lo que se cortó.
 export function reconnectGroupsIfNeeded() {
   conns.forEach((conn, code) => {
@@ -218,6 +284,8 @@ export function reconnectGroupsIfNeeded() {
     if (!conn.closed && (!ws || ws.readyState >= 2)) {
       conn.retries = 0;
       connectGroup(code);
+    } else if (!conn.closed && ws.readyState === 1) {
+      checkAlive(conn);
     }
   });
 }
@@ -227,6 +295,7 @@ export function disconnectGroup(code) {
   if (!conn) return;
   conn.closed = true;
   clearTimeout(conn.retryTimer);
+  clearTimeout(conn.pongTimer);
   clearInterval(conn.pingTimer);
   try { conn.ws?.close(1000); } catch { /* ya cerrada */ }
   conns.delete(code);
@@ -309,6 +378,7 @@ function handleMessage(conn, message) {
         return { lists: exists ? g.lists.map((list) => (list.id === message.list.id ? message.list : list)) : [...g.lists, message.list] };
       });
       persist();
+      ensureHymns(message.list.items.map((item) => item.n));
       return;
     }
     case "list-created": {

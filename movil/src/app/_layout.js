@@ -8,17 +8,20 @@ import { applyThemeChoice, useTheme } from "../lib/theme";
 import { loadSettings, settingsStore } from "../lib/settings";
 import { loadLists } from "../lib/lists";
 import { loadMine } from "../lib/mine";
-import { connectAllGroups, loadGroups, reconnectGroupsIfNeeded } from "../lib/groups";
+import { connectAllGroups, loadGroups, reconnectGroupsIfNeeded, useGroups } from "../lib/groups";
+import { enableBackgroundLists, markAllNoticed, NOTICES } from "../lib/background";
 import { refreshShared, startCatalog } from "../lib/catalog";
 import { loadAdmin } from "../lib/admin";
 import { SheetHost } from "../components/Sheet";
 import { ToastHost } from "../components/Toast";
 import { LiveBar } from "../components/LiveBar";
 import { RolePicker } from "../components/RolePicker";
+import { NoticeLinks } from "../components/NoticeLinks";
 
 export default function RootLayout() {
   const theme = useTheme();
   const [ready, setReady] = useState(false);
+  const inGroup = useGroups().some((group) => group.me);
 
   useEffect(() => {
     (async () => {
@@ -34,10 +37,17 @@ export default function RootLayout() {
       if (state === "active") {
         reconnectGroupsIfNeeded();
         refreshShared();
+      } else if (state === "background") {
+        markAllNoticed();
       }
     });
     return () => sub.remove();
   }, []);
+
+  // Al estar en un grupo: recibir los listados con la app cerrada (y pedir permiso para avisar).
+  useEffect(() => {
+    if (ready && inGroup) enableBackgroundLists();
+  }, [ready, inGroup]);
 
   if (!ready) {
     return (
@@ -76,6 +86,7 @@ export default function RootLayout() {
       <SheetHost />
       <ToastHost />
       <RolePicker />
+      {NOTICES ? <NoticeLinks /> : null}
     </SafeAreaProvider>
     </GestureHandlerRootView>
   );

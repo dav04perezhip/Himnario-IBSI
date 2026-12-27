@@ -43,6 +43,12 @@ function base64Url(bytes) {
   return out;
 }
 
+// La clave del teléfono sin cargar (ni volver a guardar) los ajustes: la usa la app en segundo plano.
+export async function readSecret() {
+  const saved = settingsStore.get().loaded ? settingsStore.get() : await readJson(KEY, {});
+  return /^[A-Za-z0-9_-]{20,80}$/.test(saved?.secret || "") ? saved.secret : "";
+}
+
 export async function loadSettings() {
   const saved = await readJson(KEY, {});
   const next = { ...settingsStore.get(), ...(saved && typeof saved === "object" ? saved : {}), loaded: true };

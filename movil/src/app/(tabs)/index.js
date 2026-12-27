@@ -102,7 +102,7 @@ export default function HomeScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.noticeTitle} numberOfLines={1}>{list.name}</Text>
                 <Text style={styles.noticeText} numberOfLines={1}>
-                  {[list.byName ? `${list.byName} creó un listado` : "Listado nuevo", group.name, list.time ? formatTime12(list.time) : ""]
+                  {[list.byName ? `Listado hecho por ${list.byName}` : "Listado nuevo", group.name, list.time ? formatTime12(list.time) : ""]
                     .filter(Boolean)
                     .join(" · ")}
                 </Text>

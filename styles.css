@@ -3834,6 +3834,13 @@ body.singer-mode .chord-sheet .cs-line {
   min-height: 0;
 }
 
+.author-tag {
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .singer-tag {
   justify-self: start;
   margin-top: 0.15rem;
