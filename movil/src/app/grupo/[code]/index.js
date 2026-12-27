@@ -181,13 +181,13 @@ export default function GroupScreen() {
 
         {tab === "lists" || singer ? (
           <>
-            {admin && !singer ? <Button label="＋ Nuevo listado" style={{ marginTop: 12 }} onPress={newList} /> : null}
+            {!singer ? <Button label="＋ Nuevo listado" style={{ marginTop: 12 }} onPress={newList} /> : null}
             {singer ? <Button label="🎤 Enviar uno de mis listados" kind="live" style={{ marginTop: 12 }} onPress={sendMine} /> : null}
             {!lists.length ? (
               <Empty
                 icon="📋"
                 title="No hay listados todavía"
-                text={admin ? "Crea el listado del servicio; todos lo verán al momento." : "Cuando el administrador cree uno, aparecerá aquí."}
+                text={singer ? "Envía uno de tus listados y les llegará a los músicos." : "Crea el listado del servicio; todos lo verán al momento."}
               />
             ) : null}
             {lists.map((list) => (

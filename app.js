@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.28";
+const APP_VERSION = "3.29";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -999,17 +999,18 @@ function connectGroup(code, { joinName = "" } = {}) {
   }
   conn.ws = ws;
   conn.status = "connecting";
+  conn.lastHeard = Date.now();
 
   ws.addEventListener("open", () => {
     if (conn.ws !== ws) return;
     ws.send(JSON.stringify({ type: "auth", secret: deviceSecret(), name: conn.joinName || "", mode: appRole }));
-    conn.pingTimer = setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-    }, 25000);
+    conn.pingTimer = setInterval(() => checkGroupConnection(conn), 25000);
   });
 
   ws.addEventListener("message", (event) => {
-    if (conn.ws !== ws || event.data === "pong") return;
+    if (conn.ws !== ws) return;
+    conn.lastHeard = Date.now();
+    if (event.data === "pong") return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     handleGroupMessage(conn, message);
@@ -1048,8 +1049,23 @@ function scheduleGroupReconnect(conn) {
   }, delay);
 }
 
+// Después de bloquear el teléfono o cambiar de red, la conexión puede parecer abierta y estar muerta
+// (no llega nada). Se le pregunta al servidor y, si no contesta a tiempo, se conecta de nuevo.
+function checkGroupConnection(conn, waitMs = 10000) {
+  const ws = conn.ws;
+  if (conn.closed || ws?.readyState !== WebSocket.OPEN) return;
+  const asked = Date.now();
+  ws.send("ping");
+  setTimeout(() => {
+    if (conn.closed || conn.ws !== ws || conn.lastHeard >= asked) return;
+    conn.retries = 0;
+    connectGroup(conn.code);
+  }, waitMs);
+}
+
 function reconnectGroupsIfNeeded() {
   groupConns.forEach((conn, code) => {
+    checkGroupConnection(conn, 4000);
     const ws = conn.ws;
     if (!conn.closed && (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING)) {
       conn.retries = 0;
@@ -1580,19 +1596,17 @@ function sortGroupLists(lists) {
 }
 
 function groupListsPanelHtml(group) {
-  const admin = isAdminOf(group) || isSinger();
   const upcoming = sortGroupLists(group.lists.filter((list) => !isPastList(list)));
   const past = sortGroupLists(group.lists.filter((list) => isPastList(list))).reverse();
   return `
-    ${admin ? `
-      <div class="group-actions">
-        <button type="button" class="primary" data-action="group-new-list">+ Nuevo listado</button>
-        ${savedLists.length ? `<button type="button" class="secondary-dark" data-action="group-copy-list">${isSinger() ? "Enviar uno mío" : "Copiar uno mío"}</button>` : ""}
-      </div>` : ""}
+    <div class="group-actions">
+      <button type="button" class="primary" data-action="group-new-list">+ Nuevo listado</button>
+      ${savedLists.length ? `<button type="button" class="secondary-dark" data-action="group-copy-list">${isSinger() ? "Enviar uno mío" : "Copiar uno mío"}</button>` : ""}
+    </div>
     ${upcoming.length ? `<div class="saved-lists-grid">${upcoming.map(groupListCardHtml).join("")}</div>` : ""}
     ${!group.lists.length ? `<p class="empty-state">${isSinger()
       ? "Todavía no has enviado listados. Crea uno aquí o envía uno de tus listados: les llegará a los músicos."
-      : admin ? "Todavía no hay listados. Crea el primero y les llegará a todos." : "Todavía no hay listados. Cuando el administrador cree uno, aparecerá aquí."}</p>` : ""}
+      : "Todavía no hay listados. Crea el primero y les llegará a todos."}</p>` : ""}
     ${past.length ? `<h4 class="group-subheading">Pasados</h4><div class="saved-lists-grid">${past.map(groupListCardHtml).join("")}</div>` : ""}
     <p class="group-hint">Los listados se borran solos un mes después de su fecha.</p>`;
 }
@@ -1653,7 +1667,7 @@ function groupMembersHtml(group) {
       </div>`;
   }).join("");
   return `
-    ${isOwnerOf(group) ? `<p class="group-hint">Puedes hacer administradores a los que quieras: podrán crear listados, quitar alabanzas y dirigir. Solo tú puedes quitar personas, nombrar administradores y eliminar el grupo. Toca ⋮ junto a un músico.</p>` : ""}
+    ${isOwnerOf(group) ? `<p class="group-hint">Puedes hacer administradores a los que quieras: podrán dirigir y editar o eliminar los listados de todos. Solo tú puedes quitar personas, nombrar administradores y eliminar el grupo. Toca ⋮ junto a un músico.</p>` : ""}
     <div class="members-list">${rows}</div>
     <button type="button" class="share-button group-invite-button" data-action="group-invite">Invitar músicos</button>`;
 }
@@ -1687,7 +1701,9 @@ function groupDetailHtml(group) {
 }
 
 function groupListHtml(group, list) {
-  const admin = canManageGroupList(group, list);
+  // Todos agregan, quitan, ordenan y ponen notas; el menú del listado (nombre, fecha, eliminar)
+  // es de quien lo creó y de los administradores.
+  const manage = canManageGroupList(group, list);
   const singer = isSinger();
   const online = groupIsOnline(group.code);
   const rows = list.items.map((item, index) => {
@@ -1696,7 +1712,7 @@ function groupListHtml(group, list) {
     const shift = groupItemShift(item);
     const key = hymnKeyLabel(hymn, shift);
     return `
-      <article class="setlist-row${admin ? "" : " no-menu"}" data-n="${item.n}">
+      <article class="setlist-row" data-n="${item.n}">
         ${dragHandleHtml(index + 1)}
         <button type="button" class="setlist-open" data-action="group-open-hymn" data-n="${item.n}">
           <strong>${escapeHtml(hymn.title)}</strong>
@@ -1704,7 +1720,7 @@ function groupListHtml(group, list) {
           ${item.o ? `<span class="setlist-note">${escapeHtml(item.o)}</span>` : ""}
         </button>
         ${singer ? "" : `<button type="button" class="key-pill${shift !== 0 ? " changed" : ""}" data-action="group-key" data-n="${item.n}" aria-label="Tono ${escapeHtml(key)}. Cambiar tono">${escapeHtml(key)}</button>`}
-        ${admin ? `<button type="button" class="kebab" data-action="group-row-menu" data-n="${item.n}" aria-label="Opciones de ${escapeHtml(hymn.title)}">${ICON_KEBAB}</button>` : ""}
+        <button type="button" class="kebab" data-action="group-row-menu" data-n="${item.n}" aria-label="Opciones de ${escapeHtml(hymn.title)}">${ICON_KEBAB}</button>
       </article>`;
   }).join("");
 
@@ -1715,7 +1731,7 @@ function groupListHtml(group, list) {
         <h3>${escapeHtml(list.name)}</h3>
         <span class="list-detail-when">${escapeHtml(formatListWhen(list) || "Sin fecha")} · ${escapeHtml(group.name)}${list.singer && !singer ? ` · 🎤 ${escapeHtml(list.byName || "Cantante")}` : ""}</span>
       </div>
-      ${admin ? `<button type="button" class="icon-round" data-action="group-list-menu" aria-label="Opciones del listado">${ICON_MORE}</button>` : "<span></span>"}
+      ${manage ? `<button type="button" class="icon-round" data-action="group-list-menu" aria-label="Opciones del listado">${ICON_MORE}</button>` : "<span></span>"}
     </div>
     ${list.note ? `<p class="list-general-note">${escapeHtml(list.note)}</p>` : ""}
     <div class="list-hero-actions group-list-actions${isAdminOf(group) && !singer ? "" : " single"}">
@@ -1739,7 +1755,7 @@ function groupListHtml(group, list) {
     ${list.items.length ? "" : '<p class="empty-state">Busca alabanzas arriba para agregarlas.</p>'}
     ${singer
       ? '<p class="group-hint">Agrega, quita u ordena manteniendo y arrastrando el número. Los músicos lo ven al instante y le ponen el tono.</p>'
-      : admin ? "" : '<p class="group-hint">Puedes agregar alabanzas, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul. Solo el administrador quita alabanzas.</p>'}`;
+      : manage ? "" : '<p class="group-hint">Puedes agregar alabanzas, quitarlas con ⋮, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul.</p>'}`;
 }
 
 function renderGroupSearch() {
@@ -2134,7 +2150,7 @@ function openCreateGroupSheet() {
   openSheet("Crear grupo", (body) => {
     const note = document.createElement("p");
     note.className = "sheet-note";
-    note.textContent = "Tú serás el administrador: creas los listados, agregas o quitas alabanzas y eres el único que puede dirigir.";
+    note.textContent = "Tú serás el administrador principal: diriges y decides quién más puede dirigir. Todos los del grupo pueden crear listados y agregar o quitar alabanzas.";
     const name = makeInput("text", { maxLength: 60, placeholder: "Ej.: Alabanza IBSI" });
     const me = makeInput("text", { value: savedMyName(), maxLength: 40, placeholder: "Ej.: David" });
     let busy = false;

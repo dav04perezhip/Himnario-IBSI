@@ -1,5 +1,5 @@
-// Un listado del grupo. Todos agregan, ordenan y cambian el tono; el administrador (o el cantante
-// que lo envió) quita, pone notas, cambia el nombre y la fecha. El administrador puede dirigirlo.
+// Un listado del grupo. Todos agregan, quitan, ordenan, ponen notas y cambian el tono; quien lo creó
+// y los administradores cambian el nombre y la fecha o lo borran. El administrador puede dirigirlo.
 import { useEffect } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -94,7 +94,7 @@ export default function GroupListScreen() {
       options: [
         index > 0 ? { label: "↑ Subir", onPress: () => moveInGroupList(code, list, index, -1) } : null,
         index < list.items.length - 1 ? { label: "↓ Bajar", onPress: () => moveInGroupList(code, list, index, 1) } : null,
-        manage ? {
+        {
           label: item.o ? "Cambiar la nota" : "Agregar una nota",
           onPress: () => later(() => showSheet({
             title: "Nota para todos",
@@ -102,8 +102,8 @@ export default function GroupListScreen() {
             inputs: [{ key: "text", value: item.o || "", maxLength: 200, placeholder: "Escribe la nota" }],
             onConfirm: ({ text }) => setGroupListNote(code, list.id, item.n, text)
           }))
-        } : null,
-        manage ? { label: "Quitar del listado", destructive: true, onPress: () => removeFromGroupList(code, list.id, item.n) } : null
+        },
+        { label: "Quitar del listado", destructive: true, onPress: () => removeFromGroupList(code, list.id, item.n) }
       ]
     });
   };
@@ -158,9 +158,7 @@ export default function GroupListScreen() {
           );
         })}
         <Text style={[styles.help, { color: t.muted }]}>
-          {manage
-            ? "Mantén presionada una alabanza para ordenarla, ponerle nota o quitarla. El tono se cambia dentro de la alabanza y lo ven todos."
-            : "Puedes agregar alabanzas, ordenarlas y cambiar el tono. Para quitar, pídeselo al administrador."}
+          Mantén presionada una alabanza para ordenarla, ponerle nota o quitarla. El tono se cambia dentro de la alabanza y lo ven todos.
         </Text>
       </ScrollView>
     </>

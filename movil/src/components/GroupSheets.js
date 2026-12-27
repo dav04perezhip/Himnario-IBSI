@@ -23,7 +23,7 @@ export function openJoinSheet(prefill = "") {
 export function openCreateSheet() {
   showSheet({
     title: "Crear un grupo",
-    message: "Tú serás el administrador: creas los listados, quitas alabanzas y puedes dirigir en vivo.",
+    message: "Tú serás el administrador principal: diriges y decides quién más puede dirigir. Todos los del grupo pueden crear listados y agregar o quitar alabanzas.",
     inputs: [
       { key: "group", label: "Nombre del grupo", placeholder: "Ej.: Alabanza IBSI", maxLength: 60 },
       { key: "name", label: "Tu nombre", value: settingsStore.get().myName, placeholder: "Ej.: David", maxLength: 40, autoCapitalize: "words" }

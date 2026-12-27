@@ -860,7 +860,7 @@ export class GroupRoom extends DurableObject {
     // Un cantante solo puede tocar sus propios listados.
     const list = found && this.canSee(att, found) ? found : null;
     const ownList = Boolean(list && list.by === att.id);
-    const canManage = isAdmin || ownList; // quitar, notas, renombrar, borrar
+    const canManage = isAdmin || ownList; // renombrar, cambiar fecha, borrar el listado completo
     const saveList = async (target) => {
       target.updated = Date.now();
       await this.save("lists");
@@ -869,8 +869,7 @@ export class GroupRoom extends DurableObject {
 
     switch (msg.type) {
       case "list:create": {
-        // Crean listados los administradores y los cantantes ("Enviar a músicos").
-        if (!isAdmin && !att.singer) return deny();
+        // Cualquiera del grupo puede crear listados.
         if (Object.keys(data.lists).length >= MAX_GROUP_LISTS) {
           this.send(ws, { type: "error", code: "limit", message: "El grupo ya tiene muchos listados. Borra alguno." });
           return;
@@ -910,7 +909,7 @@ export class GroupRoom extends DurableObject {
         this.broadcast({ type: "list-deleted", id: msg.id });
         return;
       case "list:add": {
-        // Cualquiera del grupo puede agregar; solo el administrador quita.
+        // Cualquiera del grupo puede agregar, quitar, ordenar y poner notas en las alabanzas.
         const n = cleanInt(msg.n, 1, 99999, 0);
         if (!list || !n || list.items.some((item) => item.n === n)) return;
         if (list.items.length >= MAX_LIST_ITEMS) return;
@@ -919,11 +918,9 @@ export class GroupRoom extends DurableObject {
       }
       case "list:remove":
         if (!list) return;
-        if (!canManage) return deny();
         list.items = list.items.filter((item) => item.n !== Number(msg.n));
         return saveList(list);
       case "list:note": {
-        if (!canManage) return deny();
         const item = list?.items.find((entry) => entry.n === Number(msg.n));
         if (!item) return;
         const note = cleanText(msg.text, 200).trim();

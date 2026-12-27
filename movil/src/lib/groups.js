@@ -132,7 +132,8 @@ export function groupItemShift(item) {
   return Number.isInteger(item?.k) ? item.k : 0;
 }
 
-// Un cantante maneja sus propios listados; los administradores, todos.
+// Todos agregan y quitan alabanzas. Cambiar nombre, fecha o borrar el listado completo:
+// quien lo creó y los administradores.
 export function canManageGroupList(group, list) {
   return isAdminOf(group) || (list && list.by === group?.me?.id);
 }
@@ -165,19 +166,20 @@ export function connectGroup(code, { joinName = "" } = {}) {
     return;
   }
   conn.ws = ws;
+  conn.lastHeard = Date.now();
   setStatus(code, "connecting");
 
   ws.onopen = () => {
     if (conn.ws !== ws) return;
     const { secret, role } = settingsStore.get();
     ws.send(JSON.stringify({ type: "auth", secret, name: conn.joinName || "", mode: role === "cantante" ? "cantante" : "musico" }));
-    conn.pingTimer = setInterval(() => {
-      if (ws.readyState === 1) ws.send("ping");
-    }, 25000);
+    conn.pingTimer = setInterval(() => checkConnection(conn), 25000);
   };
 
   ws.onmessage = (event) => {
-    if (conn.ws !== ws || event.data === "pong") return;
+    if (conn.ws !== ws) return;
+    conn.lastHeard = Date.now();
+    if (event.data === "pong") return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     handleMessage(conn, message);
@@ -211,9 +213,24 @@ function scheduleReconnect(conn) {
   }, delay);
 }
 
+// Después de bloquear el teléfono o cambiar de red, la conexión puede parecer abierta y estar muerta.
+// Se le pregunta al servidor y, si no contesta a tiempo, se conecta de nuevo.
+function checkConnection(conn, waitMs = 10000) {
+  const ws = conn.ws;
+  if (conn.closed || ws?.readyState !== 1) return;
+  const asked = Date.now();
+  ws.send("ping");
+  setTimeout(() => {
+    if (conn.closed || conn.ws !== ws || conn.lastHeard >= asked) return;
+    conn.retries = 0;
+    connectGroup(conn.code);
+  }, waitMs);
+}
+
 // Al volver a la app (estaba en segundo plano): reconectar lo que se cortó.
 export function reconnectGroupsIfNeeded() {
   conns.forEach((conn, code) => {
+    checkConnection(conn, 4000);
     const ws = conn.ws;
     if (!conn.closed && (!ws || ws.readyState >= 2)) {
       conn.retries = 0;

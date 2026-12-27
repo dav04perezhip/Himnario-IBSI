@@ -4,7 +4,7 @@ import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-na
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { searchHymns, useCatalog } from "../lib/catalog";
 import { MAX_ITEMS, addToList, removeFromList, useList } from "../lib/lists";
-import { addToGroupList, canManageGroupList, removeFromGroupList, useGroup } from "../lib/groups";
+import { addToGroupList, removeFromGroupList, useGroup } from "../lib/groups";
 import { showToast } from "../lib/toast";
 import { useTheme } from "../lib/theme";
 import { HymnRow } from "../components/HymnRow";
@@ -25,15 +25,10 @@ export default function PickScreen() {
   );
 
   const included = new Set(personal ? personal.hymns : groupList ? groupList.items.map((item) => item.n) : []);
-  const canRemove = personal || canManageGroupList(group, groupList);
   const name = personal?.name || groupList?.name || "";
 
   const toggle = (n) => {
     if (included.has(n)) {
-      if (!canRemove) {
-        showToast("Solo el administrador quita alabanzas del listado del grupo.");
-        return;
-      }
       if (personal) removeFromList(personal.id, n);
       else removeFromGroupList(code, listId, n);
       return;
