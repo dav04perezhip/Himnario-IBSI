@@ -30,6 +30,7 @@ let mineHymns = [];
 export const catalogStore = createStore(build(emptyShared));
 let shared = emptyShared;
 let started = false;
+let cacheLoaded = false;
 
 function cleanSong(s) {
   return {
@@ -128,9 +129,26 @@ export function setMineHymns(list) {
 export async function startCatalog() {
   if (started) return;
   started = true;
+  await loadCachedSongs();
+  refreshShared();
+}
+
+async function loadCachedSongs() {
+  if (cacheLoaded) return;
+  cacheLoaded = true;
   const cached = await readJson(CACHE_KEY, null);
   if (cached?.songs) publish({ ...emptyShared, ...cached });
-  refreshShared();
+}
+
+// Baja las alabanzas publicadas si un listado trae alguna que este teléfono no tiene,
+// para que también se pueda abrir sin internet. Cada número se pide una sola vez.
+const askedNumbers = new Set();
+
+export async function ensureHymns(numbers) {
+  await loadCachedSongs();
+  const missing = numbers.filter((n) => !hymnByNumber(n) && !askedNumbers.has(n));
+  if (!missing.length) return;
+  if (await refreshShared()) missing.forEach((n) => askedNumbers.add(n));
 }
 
 export async function refreshShared() {
@@ -147,7 +165,7 @@ export async function refreshShared() {
     };
     if (JSON.stringify(next) !== JSON.stringify(shared)) {
       publish(next);
-      writeJson(CACHE_KEY, next);
+      await writeJson(CACHE_KEY, next);
     }
     return true;
   } catch {

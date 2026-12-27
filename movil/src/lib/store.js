@@ -33,5 +33,5 @@ export async function readJson(key, fallback) {
 }
 
 export function writeJson(key, value) {
-  AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {});
+  return AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {});
 }

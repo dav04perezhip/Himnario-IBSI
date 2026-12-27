@@ -3,7 +3,7 @@ import { Share } from "react-native";
 import { router } from "expo-router";
 import { isMine } from "../lib/mine";
 import { deleteList, duplicateList, formatListDate, getList, listShift, renameList, setListDate } from "../lib/lists";
-import { groupsStore, isAdminOf, sendPersonalListToGroup } from "../lib/groups";
+import { groupsStore, sendPersonalListToGroup } from "../lib/groups";
 import { hymnByNumber, PUBLIC_URL, SHARED_API } from "../lib/catalog";
 import { transposeKey } from "../lib/chords";
 import { isSinger } from "../lib/settings";
@@ -122,9 +122,9 @@ export async function shareList(list) {
 
 export function openSendToGroup(list) {
   const singer = isSinger();
-  const groups = groupsStore.get().groups.filter((group) => group.me && (singer || isAdminOf(group)));
+  const groups = groupsStore.get().groups.filter((group) => group.me);
   if (!groups.length) {
-    showToast(singer ? "Primero únete al grupo de los músicos (pestaña Grupos)." : "Necesitas ser administrador de un grupo.");
+    showToast(singer ? "Primero únete al grupo de los músicos (pestaña Grupos)." : "Primero únete a un grupo (pestaña Grupos).");
     return;
   }
   if (!list.hymns.length) {
@@ -149,13 +149,12 @@ export function openSendToGroup(list) {
 
 export function openListMenu(list, { onDeleted } = {}) {
   const singer = isSinger();
-  const hasAdminGroup = groupsStore.get().groups.some((group) => isAdminOf(group));
   const hasGroup = groupsStore.get().groups.some((group) => group.me);
   showSheet({
     title: list.name,
     options: [
       singer && hasGroup ? { label: "🎤 Enviar a músicos", onPress: () => openSendToGroup(getList(list.id)) } : null,
-      !singer && hasAdminGroup ? { label: "👥 Copiar a un grupo", onPress: () => openSendToGroup(getList(list.id)) } : null,
+      !singer && hasGroup ? { label: "👥 Copiar a un grupo", onPress: () => openSendToGroup(getList(list.id)) } : null,
       {
         label: "Cambiar nombre",
         onPress: () => later(() => showSheet({

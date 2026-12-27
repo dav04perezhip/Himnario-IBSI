@@ -17,6 +17,7 @@
 //   DELETE /categories/:id    → borrar una categoría                            (requiere clave)
 //   POST   /groups            → crear un grupo: devuelve { code } (quien lo crea es el administrador)
 //   GET    /groups/:code      → ¿existe el grupo? (nombre y número de miembros)
+//   GET    /groups/:code/lists → los listados del grupo, para recibirlos con la app cerrada (clave del teléfono)
 //   GET    /groups/:code/ws   → WebSocket del grupo (listados, historial y dirección en vivo)
 //   POST   /lists             → guardar un listado para compartir: devuelve { code } (enlace corto)
 //   GET    /lists/:code       → el listado compartido
@@ -63,10 +64,17 @@ export default {
       if (request.method === "GET" && sharedListMatch) return getSharedList(sharedListMatch[1], env, cors);
       if (request.method === "POST" && path === "/live") return createLive(env, cors);
       if (request.method === "POST" && path === "/groups") return createGroup(request, env, cors);
-      const groupMatch = /^\/groups\/([A-Za-z0-9]{6})(\/ws)?$/.exec(path);
+      const groupMatch = /^\/groups\/([A-Za-z0-9]{6})(\/ws|\/lists)?$/.exec(path);
       if (groupMatch) {
         const code = groupMatch[1].toUpperCase();
         const stub = env.GROUPS.get(env.GROUPS.idFromName(code));
+        if (groupMatch[2] === "/lists") {
+          if (request.method !== "GET") return json({ error: "No encontrado" }, 404, cors);
+          const response = await stub.fetch("https://group/lists", {
+            headers: { Authorization: request.headers.get("Authorization") || "" }
+          });
+          return json(await response.json(), response.status, cors);
+        }
         if (groupMatch[2]) {
           if (request.headers.get("Upgrade") !== "websocket") return json({ error: "Se esperaba WebSocket" }, 426, cors);
           return stub.fetch(new Request("https://group/ws", request));
@@ -611,8 +619,8 @@ export class LiveRoom extends DurableObject {
 //
 // Cada grupo es un Durable Object con nombre = su código de 6 letras. Todos los teléfonos del grupo
 // se conectan por WebSocket y se identifican con un secreto propio del teléfono (no hay cuentas).
-// El servidor decide los permisos: el administrador crea listados, quita alabanzas, pone notas y dirige;
-// todos pueden agregar alabanzas, ordenar y cambiar el tono.
+// El servidor decide los permisos: todos pueden crear listados, agregar alabanzas, ordenar y cambiar el tono;
+// quitar alabanzas, poner notas o borrar un listado, solo quien lo hizo o un administrador; dirigir, solo un administrador.
 
 const GROUP_LIST_DAYS = 30;
 const MAX_GROUP_MEMBERS = 60;
@@ -797,6 +805,19 @@ export class GroupRoom extends DurableObject {
       return Response.json({ ok: true, name: data.meta.name, members: Object.keys(data.members).length });
     }
 
+    // Lo que pide el teléfono con la app cerrada. Solo lee: no cuenta como haber abierto el grupo.
+    if (url.pathname === "/lists") {
+      const secret = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
+      const id = validSecret(secret) ? await memberIdFor(secret) : "";
+      const member = data.members[id];
+      if (!member) return Response.json({ error: "No eres parte de este grupo" }, { status: 403 });
+      const viewer = { id, singer: member.kind === "cantante" };
+      return Response.json({
+        name: data.meta.name,
+        lists: Object.values(data.lists).filter((list) => this.canSee(viewer, list))
+      });
+    }
+
     if (url.pathname === "/ws") {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
@@ -869,8 +890,7 @@ export class GroupRoom extends DurableObject {
 
     switch (msg.type) {
       case "list:create": {
-        // Crean listados los administradores y los cantantes ("Enviar a músicos").
-        if (!isAdmin && !att.singer) return deny();
+        // Cualquiera del grupo puede crear listados; queda guardado quién lo hizo (byName).
         if (Object.keys(data.lists).length >= MAX_GROUP_LISTS) {
           this.send(ws, { type: "error", code: "limit", message: "El grupo ya tiene muchos listados. Borra alguno." });
           return;

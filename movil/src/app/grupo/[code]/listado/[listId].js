@@ -1,5 +1,5 @@
-// Un listado del grupo. Todos agregan, ordenan y cambian el tono; el administrador (o el cantante
-// que lo envió) quita, pone notas, cambia el nombre y la fecha. El administrador puede dirigirlo.
+// Un listado del grupo. Todos agregan, ordenan y cambian el tono; quien lo hizo (o un
+// administrador) quita, pone notas, cambia el nombre y la fecha. El administrador puede dirigirlo.
 import { useEffect } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -10,6 +10,7 @@ import {
   deleteGroupList,
   groupItemShift,
   isAdminOf,
+  listAuthor,
   markListSeen,
   moveInGroupList,
   removeFromGroupList,
@@ -127,7 +128,7 @@ export default function GroupListScreen() {
           ].filter(Boolean).join(" · ")}
         </Text>
         {list.byName ? (
-          <Text style={[styles.meta, { color: list.singer ? t.chord : t.muted }]}>{list.singer ? "🎤 Lo envió" : "Creado por"} {list.byName}</Text>
+          <Text style={[styles.meta, { color: list.singer ? t.chord : t.muted }]}>{listAuthor(list)}</Text>
         ) : null}
         <View style={styles.actions}>
           <Button label="＋ Agregar" kind="soft" style={{ flex: 1 }} onPress={() => router.push(`/elegir?target=group&code=${code}&listId=${list.id}`)} />
@@ -160,7 +161,7 @@ export default function GroupListScreen() {
         <Text style={[styles.help, { color: t.muted }]}>
           {manage
             ? "Mantén presionada una alabanza para ordenarla, ponerle nota o quitarla. El tono se cambia dentro de la alabanza y lo ven todos."
-            : "Puedes agregar alabanzas, ordenarlas y cambiar el tono. Para quitar, pídeselo al administrador."}
+            : "Puedes agregar alabanzas, ordenarlas y cambiar el tono. Para quitar, pídeselo a quien lo hizo o a un administrador."}
         </Text>
       </ScrollView>
     </>

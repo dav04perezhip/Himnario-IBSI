@@ -31,7 +31,7 @@ export default function PickScreen() {
   const toggle = (n) => {
     if (included.has(n)) {
       if (!canRemove) {
-        showToast("Solo el administrador quita alabanzas del listado del grupo.");
+        showToast("Solo quien hizo el listado o un administrador quita alabanzas.");
         return;
       }
       if (personal) removeFromList(personal.id, n);

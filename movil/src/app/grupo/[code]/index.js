@@ -10,6 +10,7 @@ import {
   isOwnerOf,
   isUnfollowed,
   leaveGroup,
+  listAuthor,
   removeMember,
   renameGroup,
   renameMeInGroup,
@@ -181,13 +182,13 @@ export default function GroupScreen() {
 
         {tab === "lists" || singer ? (
           <>
-            {admin && !singer ? <Button label="＋ Nuevo listado" style={{ marginTop: 12 }} onPress={newList} /> : null}
+            {!singer ? <Button label="＋ Nuevo listado" style={{ marginTop: 12 }} onPress={newList} /> : null}
             {singer ? <Button label="🎤 Enviar uno de mis listados" kind="live" style={{ marginTop: 12 }} onPress={sendMine} /> : null}
             {!lists.length ? (
               <Empty
                 icon="📋"
                 title="No hay listados todavía"
-                text={admin ? "Crea el listado del servicio; todos lo verán al momento." : "Cuando el administrador cree uno, aparecerá aquí."}
+                text={singer ? "Envía uno de tus listados y les llegará a los músicos." : "Cualquiera del grupo puede crear el listado del servicio; todos lo verán al momento."}
               />
             ) : null}
             {lists.map((list) => (
@@ -207,7 +208,7 @@ export default function GroupScreen() {
                 </Text>
                 {list.byName ? (
                   <Text style={[styles.tag, { color: list.singer ? t.chord : t.muted }]}>
-                    {list.singer ? "🎤 Lo envió" : "Creado por"} {list.byName}
+                    {listAuthor(list)}
                   </Text>
                 ) : null}
               </Card>
