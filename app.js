@@ -1,5 +1,5 @@
 const MAX_LISTS = 40;
-const APP_VERSION = "3.29";
+const APP_VERSION = "3.30";
 const CUSTOM_HYMN_START = 1001;
 // Las 1–214 son las originales: no se pueden eliminar. De la 215 en adelante viven en
 // Cloudflare y solo un administrador las elimina (por completo, y las siguientes se recorren).
@@ -1565,6 +1565,12 @@ function groupLiveBoxHtml(group) {
   return `<p class="group-hint">Cuando el administrador toque “Dirigir”, la alabanza se abrirá sola en tu teléfono.</p>`;
 }
 
+// Quién hizo el listado (los que envían los cantantes llevan el micrófono).
+function groupListCreatorHtml(list) {
+  if (list.singer) return `<span class="singer-tag">🎤 De ${escapeHtml(list.byName || "un cantante")}</span>`;
+  return list.byName ? `<small class="list-creator">Creado por ${escapeHtml(list.byName)}</small>` : "";
+}
+
 function groupListCardHtml(list) {
   const time = list.time ? formatTime12(list.time) : "";
   const count = `${list.items.length} alabanza${list.items.length === 1 ? "" : "s"}`;
@@ -1580,7 +1586,7 @@ function groupListCardHtml(list) {
       <span class="saved-list-copy">
         <strong>${escapeHtml(list.name)}</strong>
         <small class="list-when-label">${escapeHtml([time, count].filter(Boolean).join(" · "))}</small>
-        ${list.singer && !isSinger() ? `<span class="singer-tag">🎤 De ${escapeHtml(list.byName || "un cantante")}</span>` : ""}
+        ${isSinger() ? "" : groupListCreatorHtml(list)}
         ${titles ? `<span class="saved-list-preview">${escapeHtml(titles)}</span>` : ""}
       </span>
       <span class="chevron" aria-hidden="true">›</span>
@@ -1667,7 +1673,7 @@ function groupMembersHtml(group) {
       </div>`;
   }).join("");
   return `
-    ${isOwnerOf(group) ? `<p class="group-hint">Puedes hacer administradores a los que quieras: podrán dirigir y editar o eliminar los listados de todos. Solo tú puedes quitar personas, nombrar administradores y eliminar el grupo. Toca ⋮ junto a un músico.</p>` : ""}
+    ${isOwnerOf(group) ? `<p class="group-hint">Puedes hacer administradores a los que quieras: podrán dirigir y eliminar los listados de todos. Solo tú puedes quitar personas, nombrar administradores y eliminar el grupo. Toca ⋮ junto a un músico.</p>` : ""}
     <div class="members-list">${rows}</div>
     <button type="button" class="share-button group-invite-button" data-action="group-invite">Invitar músicos</button>`;
 }
@@ -1701,9 +1707,6 @@ function groupDetailHtml(group) {
 }
 
 function groupListHtml(group, list) {
-  // Todos agregan, quitan, ordenan y ponen notas; el menú del listado (nombre, fecha, eliminar)
-  // es de quien lo creó y de los administradores.
-  const manage = canManageGroupList(group, list);
   const singer = isSinger();
   const online = groupIsOnline(group.code);
   const rows = list.items.map((item, index) => {
@@ -1729,9 +1732,10 @@ function groupListHtml(group, list) {
       <button type="button" class="icon-round" data-action="group-back" aria-label="Volver al grupo">${ICON_BACK}</button>
       <div class="list-detail-title">
         <h3>${escapeHtml(list.name)}</h3>
-        <span class="list-detail-when">${escapeHtml(formatListWhen(list) || "Sin fecha")} · ${escapeHtml(group.name)}${list.singer && !singer ? ` · 🎤 ${escapeHtml(list.byName || "Cantante")}` : ""}</span>
+        <span class="list-detail-when">${escapeHtml(formatListWhen(list) || "Sin fecha")} · ${escapeHtml(group.name)}</span>
+        ${singer ? "" : groupListCreatorHtml(list)}
       </div>
-      ${manage ? `<button type="button" class="icon-round" data-action="group-list-menu" aria-label="Opciones del listado">${ICON_MORE}</button>` : "<span></span>"}
+      <button type="button" class="icon-round" data-action="group-list-menu" aria-label="Opciones del listado">${ICON_MORE}</button>
     </div>
     ${list.note ? `<p class="list-general-note">${escapeHtml(list.note)}</p>` : ""}
     <div class="list-hero-actions group-list-actions${isAdminOf(group) && !singer ? "" : " single"}">
@@ -1755,7 +1759,7 @@ function groupListHtml(group, list) {
     ${list.items.length ? "" : '<p class="empty-state">Busca alabanzas arriba para agregarlas.</p>'}
     ${singer
       ? '<p class="group-hint">Agrega, quita u ordena manteniendo y arrastrando el número. Los músicos lo ven al instante y le ponen el tono.</p>'
-      : manage ? "" : '<p class="group-hint">Puedes agregar alabanzas, quitarlas con ⋮, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul.</p>'}`;
+      : '<p class="group-hint">Puedes agregar alabanzas, quitarlas con ⋮, ordenar manteniendo y arrastrando el número, y cambiar el tono tocando la ficha azul.</p>'}`;
 }
 
 function renderGroupSearch() {
@@ -1944,11 +1948,11 @@ function openGroupListMenu(group, list) {
         closeSheet();
         startGroupDirecting(group.code, list.id);
       })] : []),
-      sheetAction("Eliminar listado", () => {
+      ...(canDeleteGroupList(group, list) ? [sheetAction("Eliminar listado", () => {
         closeSheet();
         if (!confirm(`¿Eliminar “${list.name}” para todos los del grupo?`)) return;
         groupSend(group.code, { type: "list:delete", id: list.id });
-      }, { danger: true })
+      }, { danger: true })] : [])
     );
   });
 }
@@ -3055,7 +3059,8 @@ function lyricsOnly(source) {
     .join("\n");
 }
 
-function canManageGroupList(group, list) {
+// Todos editan los listados del grupo; borrarlos, solo quien lo creó y los administradores.
+function canDeleteGroupList(group, list) {
   return isAdminOf(group) || Boolean(list && list.by && list.by === group?.me?.id);
 }
 

@@ -1,12 +1,12 @@
-// Un listado del grupo. Todos agregan, quitan, ordenan, ponen notas y cambian el tono; quien lo creó
-// y los administradores cambian el nombre y la fecha o lo borran. El administrador puede dirigirlo.
+// Un listado del grupo. Todos agregan, quitan, ordenan, ponen notas y cambian el tono, el
+// nombre y la fecha; solo quien lo creó y los administradores lo borran. El administrador puede dirigirlo.
 import { useEffect } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { hymnByNumber, useCatalog } from "../../../../lib/catalog";
 import { transposeKey } from "../../../../lib/chords";
 import {
-  canManageGroupList,
+  canDeleteGroupList,
   deleteGroupList,
   groupItemShift,
   isAdminOf,
@@ -53,7 +53,7 @@ export default function GroupListScreen() {
     );
   }
 
-  const manage = canManageGroupList(group, list);
+  const canDelete = canDeleteGroupList(group, list);
   const admin = isAdminOf(group);
   const directing = live?.group === code && live.role === "director";
   const open = (n) => router.push(`/alabanza/${n}?ctx=group&code=${code}&listId=${list.id}`);
@@ -71,7 +71,7 @@ export default function GroupListScreen() {
           onPress: () => later(() => showSheet({ title: "Nota del listado", inputs: [{ key: "note", value: list.note || "", placeholder: "Ej.: Cena del Señor", maxLength: 60 }], onConfirm: ({ note }) => updateGroupList(code, list.id, { note: note.trim() }) }))
         },
         { label: list.date ? `Fecha: ${formatListDate(list.date)}` : "Ponerle fecha", onPress: () => openDateSheet(list.date, (date) => updateGroupList(code, list.id, { date })) },
-        {
+        canDelete ? {
           label: "Borrar listado",
           destructive: true,
           onPress: () => later(() => confirmSheet({
@@ -83,7 +83,7 @@ export default function GroupListScreen() {
               router.back();
             }
           }))
-        }
+        } : null
       ]
     });
 
@@ -115,7 +115,7 @@ export default function GroupListScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: list.name, headerRight: manage ? () => <MenuButton onPress={listMenu} /> : undefined }} />
+      <Stack.Screen options={{ title: list.name, headerRight: () => <MenuButton onPress={listMenu} /> }} />
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content}>
         {list.note ? <Text style={[styles.note, { color: t.dark ? t.accent : "#8a6a1f" }]}>✦ {list.note}</Text> : null}
         <Text style={[styles.meta, { color: t.muted }]}>

@@ -860,7 +860,7 @@ export class GroupRoom extends DurableObject {
     // Un cantante solo puede tocar sus propios listados.
     const list = found && this.canSee(att, found) ? found : null;
     const ownList = Boolean(list && list.by === att.id);
-    const canManage = isAdmin || ownList; // renombrar, cambiar fecha, borrar el listado completo
+    const canDelete = isAdmin || ownList; // borrar el listado completo
     const saveList = async (target) => {
       target.updated = Date.now();
       await this.save("lists");
@@ -891,8 +891,8 @@ export class GroupRoom extends DurableObject {
         return;
       }
       case "list:update":
+        // Cualquiera del grupo cambia nombre, fecha, hora y nota.
         if (!list) return;
-        if (!canManage) return deny();
         Object.assign(list, cleanListFields(msg.fields));
         // El cantante puede volver a enviar su listado con otras alabanzas.
         if (Array.isArray(msg.items) && ownList) {
@@ -903,7 +903,10 @@ export class GroupRoom extends DurableObject {
         return saveList(list);
       case "list:delete":
         if (!list) return;
-        if (!canManage) return deny();
+        if (!canDelete) {
+          this.send(ws, { type: "error", code: "forbidden", message: "Solo quien creó el listado o un administrador puede borrarlo." });
+          return;
+        }
         delete data.lists[msg.id];
         await this.save("lists");
         this.broadcast({ type: "list-deleted", id: msg.id });

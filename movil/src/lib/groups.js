@@ -132,9 +132,8 @@ export function groupItemShift(item) {
   return Number.isInteger(item?.k) ? item.k : 0;
 }
 
-// Todos agregan y quitan alabanzas. Cambiar nombre, fecha o borrar el listado completo:
-// quien lo creó y los administradores.
-export function canManageGroupList(group, list) {
+// Todos editan los listados del grupo; borrarlos, solo quien lo creó y los administradores.
+export function canDeleteGroupList(group, list) {
   return isAdminOf(group) || (list && list.by === group?.me?.id);
 }
 
